@@ -352,11 +352,17 @@ function fakeAm(opts) {
 /* ---------- head unit overlay: BMW app channel OapGenericOverlay via the BMW player ---------- */
 const { OverlayOutput, streamHeader } = require(APP + '/overlay');
 function fakeOverlayCar(opts) {
-    const o = Object.assign({ acceptUrl: true, sourceBusy: false, errorWhen: null }, opts || {});
+    const o = Object.assign({ acceptUrl: true, sourceBusy: false, errorWhen: null, ignoreUrl: false }, opts || {});
     const st = { calls: [], links: [{ mainConnectionID: 7, sourceID: 266, sinkID: 1024, connectionState: 'CS_CONNECTED' }], reads: [] };
     if (o.sourceBusy) st.links.push({ mainConnectionID: 9, sourceID: 1048, sinkID: 1024, connectionState: 2 });
     st.signals = {
-        proxy: async (iface, inst) => iface + '@' + inst,
+        proxy: async (iface, inst) => {
+            const p = new String(iface + '@' + inst);   // eslint-disable-line no-new-wrappers
+            // the player clock runs only for a local file it could open (pipe and http are proved by reads)
+            p.getValue = async (attr) => attr === 'currentItemTime'
+                ? { elapsed: st.playing && /engine-test\.wav$/.test(st.playing) ? 1.5 : 0 } : { state: 'x' };
+            return p;
+        },
         on: async (p, ev, fn) => { if (ev === 'playbackErrorEvent') st.onError = fn; },
         call: async (proxy, m, args) => {
             st.calls.push([proxy.split('@')[1], m, args]);
@@ -368,9 +374,13 @@ function fakeOverlayCar(opts) {
             if (m === 'sendButtonEvent') return { EntError: 'OK' };
             if (m === 'playFile') {
                 st.played = (st.played || []).concat(args.path); st.playAt = Date.now();
-                if (o.errorWhen && o.errorWhen(args.path, st.played.length)) { setTimeout(() => st.onError && st.onError({ error: 'FORMAT', n: st.played.length }), 20); return { EntError: 'OK' }; }
+                st.playing = args.path;
+                if (o.errorWhen && o.errorWhen(args.path, st.played.length)) { st.playing = null; setTimeout(() => st.onError && st.onError({ error: 'FORMAT', n: st.played.length }), 20); return { EntError: 'OK' }; }
+                if (/^file:/.test(args.path)) return { EntError: 'OK' };
+                if (/^\/.*engine-test\.wav$/.test(args.path)) return { EntError: 'OK' };
                 if (/^http:/.test(args.path)) {
                     if (!o.acceptUrl) return { EntError: 'NOT_SUPPORTED' };
+                    if (o.ignoreUrl) return { EntError: 'OK' };     // accepted, never fetched (G21, 0.5.1)
                     // the 'player' reads the stream like a media engine would
                     http.get(args.path, (res) => { st.status = res.statusCode; res.on('data', (d) => st.reads.push(d)); });
                     return { EntError: 'OK' };
@@ -390,7 +400,7 @@ function fakeOverlayCar(opts) {
     const synth = new EngineSynth(48000, E.get('diesel6'), 1); synth.set(1500, 0.4, true, 0.6);
     // URL accepted: connects the overlay source on top of CarPlay, the player reads a paced live WAV
     let car = fakeOverlayCar();
-    let ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    let ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, modes: ['url'], wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), true);
     const play = car.calls.find((c) => c[1] === 'playFile');
     assert.strictEqual(play[0], 'OapGenericOverlay'); assert.ok(/^http:\/\/127\.0\.0\.1:\d+\/engine-[0-9a-f]+\.wav$/.test(play[2].path), play[2].path);
@@ -405,7 +415,7 @@ function fakeOverlayCar(opts) {
     assert.deepStrictEqual(car.links.map((c) => c.mainConnectionID), [7], 'only the own overlay connection removed');
     // URL refused -> named pipe
     car = fakeOverlayCar({ acceptUrl: false });
-    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, modes: ['url', 'fifo'], tmp: os.tmpdir(), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), true);
     assert.ok(/engine\.wav$/.test(car.fifo) && fs.statSync(car.fifo).isFIFO(), 'fifo fallback');
     await new Promise((r) => setTimeout(r, 300));
@@ -417,7 +427,7 @@ function fakeOverlayCar(opts) {
     // player accepts playFile but reports playback errors: sized stream, then pipe, then the test file
     car = fakeOverlayCar({ errorWhen: (p) => !/engine-test\.wav$/.test(p) });
     let report = null;
-    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; },
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; }, modes: ['url', 'url-sized', 'fifo', 'file'],
         testWav: async () => streamHeader(48000, 4 * 4800), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), true);
     assert.deepStrictEqual(report.attempts.map((a) => a.mode + ':' + a.result), ['url:playback error', 'url-sized:playback error', 'fifo:playback error', 'file:playing']);
@@ -428,12 +438,30 @@ function fakeOverlayCar(opts) {
     assert.ok(!fs.existsSync(testFile), 'test file removed');
     // nothing plays at all -> start fails with a summary of every attempt
     car = fakeOverlayCar({ errorWhen: () => true });
-    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; },
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; }, modes: ['url', 'url-sized', 'fifo', 'file'],
         testWav: async () => streamHeader(48000, 0), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), false);
     await new Promise((r) => setTimeout(r, 150));
     assert.ok(/did not play any input/.test(ov.detail) && report.attempts.length === 4, ov.detail);
     assert.deepStrictEqual(car.links.map((c) => c.mainConnectionID), [7], 'own link removed after failure');
+    // G21 behaviour: playFile(http) OK but the player never fetches -> 'silent', not 'playing'; the
+    // default order tries local paths first and the file in the app data folder is used
+    car = fakeOverlayCar({ ignoreUrl: true, errorWhen: (p) => /engine\.wav$/.test(p) || /^file:/.test(p) || p.indexOf(os.tmpdir()) === 0 });
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'as-data-'));
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), dataDir, report: (r) => { report = r; },
+        testWav: async () => streamHeader(48000, 4 * 4800), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    assert.strictEqual(await ov.start(), false);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.deepStrictEqual(report.attempts.map((a) => a.mode + ':' + a.result.split(' ')[0]),
+        ['fifo:playback', 'file:playback', 'file-uri:playback', 'file-data:playback', 'url:silent', 'url-sized:silent']);
+    car = fakeOverlayCar({ ignoreUrl: true, errorWhen: (p) => p.indexOf(dataDir) !== 0 });
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), dataDir, report: (r) => { report = r; },
+        testWav: async () => streamHeader(48000, 4 * 4800), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    assert.strictEqual(await ov.start(), true);
+    assert.strictEqual(report.attempts[report.attempts.length - 1].mode, 'file-data');
+    await ov.stop();
+    assert.deepStrictEqual(fs.readdirSync(dataDir), [], 'test file in the data folder removed');
+    fs.rmdirSync(dataDir);
     // finite header announces the length
     assert.strictEqual(streamHeader(48000, 400).readUInt32LE(40), 400);
     // overlay source used by another app: refuse, connect nothing

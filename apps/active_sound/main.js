@@ -14,6 +14,8 @@
  */
 const fs = require('fs');
 const path = require('path');
+// Node 8 on the MGU ignores { recursive } and throws EEXIST for an existing folder
+function mkdirp(dir) { if (fs.existsSync(dir)) return; mkdirp(path.dirname(dir)); try { fs.mkdirSync(dir); } catch (e) { if (e.code !== 'EEXIST') throw e; } }
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const Car = require('./kit/car');
@@ -55,7 +57,7 @@ function loadConfig(dir, log) {
 }
 function saveConfig(dir, cfg, log) {
     const file = path.join(dir, CONFIG_FILE), tmp = file + '.tmp-' + process.pid;
-    try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(cfg)); fs.renameSync(tmp, file); }
+    try { mkdirp(dir); fs.writeFileSync(tmp, JSON.stringify(cfg)); fs.renameSync(tmp, file); }
     catch (e) { log.warn('config save: ' + e.message); }
 }
 
@@ -92,7 +94,7 @@ mgu.run({
         } });
         player.setCharacter(cfg.character);
         huBackend = player.backend();
-        const overlay = ctx.signals ? new OverlayOutput(ctx.signals, (n) => player.synth.renderS16(n), { log,
+        const overlay = ctx.signals ? new OverlayOutput(ctx.signals, (n) => player.synth.renderS16(n), { log, dataDir: ctx.dataDir,
             testWav: () => renderDrive(profile(), { seconds: 6, rate: 48000, tune: tuneOf(), character: cfg.character }),
             report: (r) => { try { fs.writeFileSync(path.join(ctx.dataDir, 'active-sound-overlay-report.json'), JSON.stringify(r, null, 1)); } catch (e) { log.warn('overlay report: ' + e.message); } },
             onState: (s) => {
@@ -251,9 +253,9 @@ mgu.run({
                     : overlay.detail || (sounding() ? 'Starting' : 'Waiting for sound on and engine'),
                     state: overlay.status === 'error' ? 'bad' : overlay.playing() && st.served > 0 ? 'ok' : 'warn' });
             }
-            r.push({ name: 'Phone', value: output() !== 'phone' && output() !== 'both' ? 'Not used (output: head unit)' : ph ? 'Connected - sound plays on the phone' : 'Not linked - see PHONE',
+            r.push({ name: 'Phone', value: output() !== 'phone' && output() !== 'both' ? 'Not used (output: ' + output() + ')' : ph ? 'Connected - sound plays on the phone' : 'Not linked - see PHONE',
                 state: output() === 'car' ? 'off' : ph ? 'ok' : 'warn' });
-            r.push({ name: 'Head unit audio', value: !huBackend ? 'Install tool Active Sound PCM Output' : !wantsHu() ? 'Not used (output: phone)' :
+            r.push({ name: 'Head unit audio', value: !huBackend ? 'Install tool Active Sound PCM Output' : !wantsHu() ? 'Not used (output: ' + output() + ')' :
                 player.playing() ? 'Playing via ' + huBackend.name + ' (speakers not confirmed)' : player.detail || 'Ready (' + huBackend.name + ')',
                 state: !wantsHu() ? 'off' : player.status === 'error' ? 'bad' : player.playing() ? 'ok' : 'warn' });
             return r;

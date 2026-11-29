@@ -61,7 +61,10 @@ class OverlayOutput {
         this.log = o.log || console; this.onState = o.onState || (() => {});
         this.port = o.port === undefined ? PORT : o.port;
         this.wait = o.wait || delay; this.tmp = o.tmp || '/tmp';
-        this.modes = o.modes || ['url', 'url-sized', 'fifo', 'file'];
+        // Car test 0.5.1: the player never fetched the http URL (ITEM_UNPLAYABLE, then silence), so local
+        // paths come first. A mode only counts when the player demonstrably reads or its clock runs.
+        this.modes = o.modes || ['fifo', 'file', 'file-uri', 'file-data', 'url', 'url-sized'];
+        this.dataDir = o.dataDir || null;
         this.testWav = o.testWav || null; this.report = o.report || (() => {});
         this.execFile = o.execFile || cp.execFile;
         this.token = crypto.randomBytes(8).toString('hex');
@@ -118,37 +121,51 @@ class OverlayOutput {
         // Try the inputs one after the other and keep the first one the player plays for OBSERVE_MS without
         // a playbackErrorEvent. Every attempt is recorded (requests the player made, bytes read, error).
         const rep = { at: new Date().toISOString(), connection: run.owner.id, attempts: [] };
+        const isFile = (m) => m.indexOf('file') === 0;
         for (const mode of this.modes) {
             if (this.run !== run) return;
-            if (mode === 'file' && !this.testWav) continue;
+            if (isFile(mode) && !this.testWav) continue;
+            if (mode === 'file-data' && !this.dataDir) continue;
             const at = { mode, requests: [], bytes: 0 }, served0 = this.stats.served;
             rep.attempts.push(at); run.attempt = at; run.playerError = null;
             this.state('connecting', 'Trying input ' + mode);
             let target;
-            try { target = mode === 'fifo' ? await this.openFifo(run) : mode === 'file' ? await this.writeTestFile(run) : await this.listen(run, mode === 'url-sized' ? SIZED : 0); }
-            catch (e) { at.result = 'input failed: ' + e.message; continue; }
+            try {
+                if (mode === 'fifo') target = await this.openFifo(run);
+                else if (isFile(mode)) {
+                    const file = await this.writeTestFile(run, mode === 'file-data' ? this.dataDir : null);
+                    target = mode === 'file-uri' ? 'file://' + file : file;
+                } else target = await this.listen(run, mode === 'url-sized' ? SIZED : 0);
+            } catch (e) { at.result = 'input failed: ' + e.message; continue; }
             at.target = target;
             run.fileStarted = true;
             let played;
             try { played = await this.call(this.player, 'playFile', { path: target, languageCode: 0 }); } catch (e) { played = { error: e.message }; }
             at.playFile = JSON.stringify(played).slice(0, 160);
             if (!playerOk(played)) { at.result = 'refused'; this.closeInput(run); continue; }
-            for (let t = 0; t < OBSERVE_MS && this.run === run && !run.playerError; t += 250) await this.wait(250);
-            at.bytes = (this.stats.served - served0) * 4;
-            try { const tm = await this.player.getValue('currentItemTime', 1500); at.playerTime = tm && tm.elapsed; } catch (_) { at.playerTime = null; }
-            if (run.playerError) {
-                at.result = 'playback error';
-                at.error = typeof run.playerError === 'object' ? JSON.stringify(run.playerError).slice(0, 300) : String(run.playerError);
+            // proof of playback: bytes read from our stream/pipe, or the player's clock moving
+            let proof = false;
+            for (let t = 0; t < OBSERVE_MS && this.run === run && !run.playerError && !proof; t += 500) {
+                await this.wait(500);
+                at.bytes = (this.stats.served - served0) * 4;
+                at.playerTime = await this.playerTime();
+                proof = (!isFile(mode) && run.res && at.bytes > 0) || (at.playerTime !== null && at.playerTime > 0);
+            }
+            try { const ps = await this.player.getValue('playerState', 1500); at.playerState = JSON.stringify(ps).slice(0, 120); } catch (_) { /* optional */ }
+            if (run.playerError || !proof) {
+                at.result = run.playerError ? 'playback error' : 'silent (player did not read, clock stood still)';
+                if (run.playerError) at.error = typeof run.playerError === 'object' ? JSON.stringify(run.playerError).slice(0, 300) : String(run.playerError);
                 await this.stopPlayer();
                 this.closeInput(run);
+                await this.wait(300);
                 continue;
             }
             at.result = 'playing';
             run.mode = mode;
             this.report(rep);
             this.log.info('[Active Sound] overlay attempts: ' + JSON.stringify(rep.attempts));
-            this.state('playing', mode === 'file'
-                ? 'Overlay test file plays (6 s) - the live stream was not accepted, see report'
+            this.state('playing', isFile(mode)
+                ? 'Overlay test file plays (6 s, ' + mode + ') - live input not accepted, see report'
                 : 'Overlay: BMW player plays the live stream (' + mode + ')');
             this.watch(run);            // runs until stop(); start() resolves now
             return;
@@ -157,15 +174,19 @@ class OverlayOutput {
         this.log.info('[Active Sound] overlay attempts: ' + JSON.stringify(rep.attempts));
         throw new Error('BMW player did not play any input (' + rep.attempts.map((a) => a.mode + ': ' + a.result).join(', ') + ')');
     }
+    async playerTime() {
+        try { const tm = await this.player.getValue('currentItemTime', 1500); return tm && Number.isFinite(tm.elapsed) ? tm.elapsed : null; }
+        catch (_) { return null; }
+    }
     async stopPlayer() {
         for (const action of ['PRESS', 'RELEASE']) {
             try { await this.call(this.player, 'sendButtonEvent', { button: 'STOP', action }); } catch (_) { /* best effort */ }
         }
     }
     /** Finite WAV test file (6 s of engine sound) in a world-readable temp folder. */
-    async writeTestFile(run) {
+    async writeTestFile(run, base) {
         const wav = await this.testWav();
-        const dir = fs.mkdtempSync(path.join(this.tmp, 'active-sound-'));
+        const dir = fs.mkdtempSync(path.join(base || this.tmp, 'active-sound-'));
         fs.chmodSync(dir, 0o711);
         const file = path.join(dir, 'engine-test.wav');
         fs.writeFileSync(file, wav); fs.chmodSync(file, 0o644);
@@ -263,7 +284,7 @@ class OverlayOutput {
             if (this.run !== run) return;
             try {
                 if (run.playerError) throw new Error('BMW player reports a playback error' + (typeof run.playerError === 'object' ? ' ' + JSON.stringify(run.playerError).slice(0, 80) : ''));
-                if (run.mode === 'file' && Date.now() - run.startedAt > 12000) throw new Error('Test file played; the live stream was not accepted (see overlay report)');
+                if (run.mode && run.mode.indexOf('file') === 0 && Date.now() - run.startedAt > 12000) throw new Error('Test file played; the live stream was not accepted (see overlay report)');
                 const links = await this.list('getListMainConnections', 'listMainConnections');
                 if (!links.some((c) => linkId(c) === run.owner.id && live(c))) throw new Error('Overlay connection was ended by the car');
                 try {

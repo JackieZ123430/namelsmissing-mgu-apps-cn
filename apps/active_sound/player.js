@@ -15,6 +15,8 @@
  */
 const fs = require('fs');
 const path = require('path');
+// Node 8 on the MGU ignores { recursive } and throws EEXIST for an existing folder
+function mkdirp(dir) { if (fs.existsSync(dir)) return; mkdirp(path.dirname(dir)); try { fs.mkdirSync(dir); } catch (e) { if (e.code !== 'EEXIST') throw e; } }
 const cp = require('child_process');
 const { EngineSynth } = require('./synth');
 const { VehicleSim, script, DRIVE_SECONDS } = require('./vehicle');
@@ -81,7 +83,7 @@ async function exportDrive(profile, dir, tune, character) {
     const wav = await renderDrive(profile, { tune, character });
     const file = path.join(dir, 'active-sound-' + profile.id + '.wav');
     const tmp = file + '.tmp-' + process.pid;
-    fs.mkdirSync(dir, { recursive: true });
+    mkdirp(dir);
     fs.writeFileSync(tmp, wav);
     fs.renameSync(tmp, file);
     return { file, bytes: wav.length, seconds: DRIVE_SECONDS };
