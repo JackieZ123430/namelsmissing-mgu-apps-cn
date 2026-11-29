@@ -71,12 +71,14 @@ function decode(b) {
 }
 
 // Atomic replace: readers see either the previous or the complete new file.
-function write(dir, config, revision) {
+// mode is applied explicitly because the service runs with umask 007.
+function write(dir, config, revision, mode) {
+    mode = mode || 0o640;
     const file = path.join(dir, FILE_NAME), tmp = file + '.tmp', data = encode(config, revision);
-    const fd = fs.openSync(tmp, 'w', 0o640);
+    const fd = fs.openSync(tmp, 'w', mode);
     try {
         fs.writeFileSync(fd, data);
-        fs.fchmodSync(fd, 0o640);
+        fs.fchmodSync(fd, mode);
         fs.fsyncSync(fd);
     } finally { fs.closeSync(fd); }
     fs.renameSync(tmp, file);

@@ -1,6 +1,6 @@
 # CarPlay DSP – native PCM filter experiment
 
-This source tree contains the native seven-band peaking DSP and an isolated ALSA interposer for synthetic PCM tests. It builds on a development PC without BMW binaries. The managed MGU DSP component is the separate Node.js service 0.2.2. The prototype starts in bypass and ships without a vehicle installer. [Live DSP experiment](CARPLAY_LIVE_DSP.md)
+This source tree contains the native seven-band peaking DSP and an isolated ALSA interposer for synthetic PCM tests. It builds on a development PC without BMW binaries. The managed MGU DSP component is the separate Node.js service 0.2.3. The prototype starts in bypass and ships without a vehicle installer. [Live DSP experiment](CARPLAY_LIVE_DSP.md)
 
 The separate [ALSA_ROUTE_PROBE.md](ALSA_ROUTE_PROBE.md) describes an additional
 **offline-only pass-through ALSA route detector**. Its mock test verifies that

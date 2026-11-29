@@ -1,6 +1,6 @@
 # Live CarPlay DSP – isolated offline prototype
 
-**Status: fake ALSA only.** The DSP daemon 0.2.2 publishes a snapshot for the offline tests. The native interposer is outside the Store component and no vehicle process uses it. [Integration report](../../docs/equalizer-audio-integration.md)
+**Status: fake ALSA only.** The DSP daemon 0.2.3 publishes a snapshot for the offline tests. The native interposer is outside the Store component and no vehicle process uses it. [Integration report](../../docs/equalizer-audio-integration.md)
 
 ## Findings
 
@@ -13,20 +13,20 @@
 `carplay_live_filter.c` is a test-only interposer that:
 - Watches only playback opening the exact named SmartX candidate, never PCM from any other ALSA handle.
 - Starts **disabled**, even if a process were to load the library.
-- Can be armed only from an explicit **in-process** test function, after a successful `snd_pcm_hw_params` negotiation of exactly 48 kHz stereo, using S16_LE (2), S24_LE (6, four bytes per sample), or S24_3LE (32, three bytes per sample) with either RW_INTERLEAVED (access 3) or MMAP_INTERLEAVED (access 0). There is **no remote/car controller that calls this function**.
+- Can be armed only from an explicit **in-process** test function, after a successful `snd_pcm_hw_params` negotiation of 44.1 or 48 kHz stereo, using S16_LE (2), S24_LE (6, four bytes per sample), or S24_3LE (32, three bytes per sample) with either RW_INTERLEAVED (access 3) or MMAP_INTERLEAVED (access 0). There is **no remote/car controller that calls this function**.
 - Uses the existing native 7-band `eq_dsp.c` for S16 and S24 PCM filtering while forwarding the underlying ALSA calls. The caller's PCM input buffer is untouched.
 - Fails open for wrong format, non-target streams, oversized blocks, DSP errors, concurrent audio callbacks, and unsupported access mode; if RW and MMAP calls are unexpectedly mixed, filtering is disarmed.
 - Handles short ALSA writes by restoring DSP state then advancing only by the accepted frames, without changing return values.
 - Can be disarmed without restarting ALSA in mock tests.
 
-**This is a code-level prototype, not a field-ready injection mechanism.** In particular, 48-kHz S16 and whether Cinemo uses exactly these exported write functions remain assumptions for testing. Potential CarPlay audio mixing, phone calls, notifications, mmap modes, and service stability are unverified. No MGU build artifact or installer is supplied.
+**This is a code-level prototype, not a field-ready injection mechanism.** In particular, the negotiated format and whether Cinemo uses exactly these exported write functions remain assumptions for testing. Potential CarPlay audio mixing, phone calls, notifications, mmap modes, and service stability are unverified. No MGU build artifact or installer is supplied.
 
 ## Snapshot bridge (roadmap step 3, implemented offline)
 
 The interposer now follows the settings of the existing Node DSP service without any IPC on the audio path:
 
 ```
-Equalizer app --control.sock--> mgu-equalizer-dsp 0.2.2
+Equalizer app --control.sock--> mgu-equalizer-dsp 0.2.3
                                   | atomic write (tmp + fsync + rename)
                                   v
                     /run/mgu-equalizer-dsp/carplay.snapshot   (204 B, v1, CRC-32)
@@ -44,6 +44,22 @@ Equalizer app --control.sock--> mgu-equalizer-dsp 0.2.2
 - **Bridge stop** publishes bypass and the next callback finishes the transition to pass-through.
 - **Manual gate**: the bridge thread starts only through `mgu_cp_live_bridge_start()` or when the host process has `MGU_CP_LIVE_SNAPSHOT=<path>` set while opening the exact target PCM. Nothing in the repository sets this variable or loads the library.
 - **Evidence**: `test_carplay_bridge.c` covers the cases above plus a concurrent producer/audio stress test, which CI also runs under ThreadSanitizer.
+
+## Runtime format probe (read-only, for step 1)
+
+`carplay_format_probe.c` is a separate pass-through `LD_PRELOAD` library. It does not change PCM data or return values and never reads samples. Per PCM handle it logs name, playback/capture, negotiated format, channels, rate, access, period and buffer size, call counts and frames of `snd_pcm_writei` / `snd_pcm_mmap_writei`, frames per call, short writes, errors, writer threads and the largest gap between writes.
+
+- Write path: fixed 16-slot pointer scan, vDSO clock and relaxed atomics only. A signal-blocked logger thread writes once per second (stats every 10 s) to `MGU_CP_PROBE_LOG` (default `/tmp/mgu-cp-probe.<pid>.log`), capped at 512 KiB.
+- glibc: symbols are pinned so the library needs at most `GLIBC_2.17` (MGU has 2.27); CI checks this and the `NEEDED` list.
+- Use in the car only by a temporary systemd drop-in for `carplay.service` that keeps `libschedconfig.so.1` and Waze's `libwocpatch.so` in `LD_PRELOAD`, with a CarPlay restart and an agreed rollback. Not shipped by the Store.
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -o build/libmgu_cp_probe.so carplay_format_probe.c \
+  -Wl,--no-as-needed -l:libpthread.so.0 -l:libdl.so.2
+cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_cp_probe test_carplay_format_probe.c \
+  -Lbuild -lfakealsa_live -lmgu_cp_probe -Wl,-rpath,'$ORIGIN'
+LD_PRELOAD=./build/libmgu_cp_probe.so ./build/test_cp_probe build/probe.log
+```
 
 ## Build and test on a development PC
 
@@ -64,9 +80,9 @@ The test verifies actual gain on 100-Hz stereo samples, exact-device isolation, 
 
 ## What must happen before real vehicle installation
 
-1. **Read-only verification on the actual HU** of CarPlay audio PCM format (S16, S24 or other), 48-kHz frame rate, access mode (RW vs MMAP), thread/concurrency behavior, and source-name ownership. Observing a SHM pathname or ALSA symbols alone is insufficient.
+1. **Runtime format probe** (`carplay_format_probe.c`, see below, not yet run in the car). G21 measurements of 2026-11-29: CarPlay uses `libasound` + the smartx plugin (no `/dev/snd` handles), Cinemo `DeviceSampleRate 0` (rate follows the source, hence 44.1 kHz support), `DevicePeriod 10` ms, `carplay` runs as `cia_13002` under `WatchdogSec=30`, Waze on Cluster already preloads `libwocpatch.so` via a drop-in. Still needed: verification on the actual HU of CarPlay audio PCM format (S16, S24 or other), 48-kHz frame rate, access mode (RW vs MMAP), thread/concurrency behavior, and source-name ownership. Observing a SHM pathname or ALSA symbols alone is insufficient.
 2. Verify interception for the actual tested mode (including direct mmap_begin/commit paths if used) and verify latency, thread safety, partial writes, timeouts, and system stability in an isolated harness.
-3. ~~Implement a bounded, versioned, realtime-safe snapshot bridge from the existing DSP control service to native EQ filters.~~ Done offline (see above). Still open: CPU cost on the MGU, and read access of the CarPlay process to `/run/mgu-equalizer-dsp` (currently `0770`, group 12202).
+3. ~~Implement a bounded, versioned, realtime-safe snapshot bridge from the existing DSP control service to native EQ filters.~~ Done offline (see above). Still open: CPU cost on the MGU (Intel Atom A3960, 4 cores, x86_64). Read access: DSP 0.2.3 publishes a world-readable copy at `/run/mgu-equalizer-pub/carplay.snapshot`.
 4. Conduct a parked-only, reversible test with an explicit manual enable gate; isolate alerts, phone and emergency channels. Include a documented rollback that restores unmodified CarPlay immediately on a fault.
 5. Only after verified stock CarPlay music output should this become an optional MGU Store component, **disabled by default** and isolated to CarPlay music.
 

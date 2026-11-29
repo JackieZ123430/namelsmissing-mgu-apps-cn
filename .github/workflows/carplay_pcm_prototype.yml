@@ -34,6 +34,19 @@ jobs:
             -Lbuild -lfakealsa_live -lmgu_cp_live -lm -pthread -Wl,-rpath,'$ORIGIN'
           cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_eq_dsp test_eq_dsp.c eq_dsp.c -lm
           cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_eq_snapshot test_eq_snapshot.c eq_snapshot.c eq_dsp.c -lm
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -o build/libmgu_cp_probe.so carplay_format_probe.c \
+            -Wl,--no-as-needed -l:libpthread.so.0 -l:libdl.so.2
+          cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_cp_probe test_carplay_format_probe.c \
+            -Lbuild -lfakealsa_live -lmgu_cp_probe -Wl,-rpath,'$ORIGIN'
+      - name: Read-only format probe (pass-through, MGU glibc 2.27 compatible)
+        run: |
+          cd experiments/carplay_alsa
+          LD_PRELOAD=./build/libmgu_cp_probe.so ./build/test_cp_probe "$RUNNER_TEMP/probe.log"
+          max=$(objdump -T build/libmgu_cp_probe.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "highest glibc symbol version: $max"
+          [ "$(printf '%s\nGLIBC_2.27\n' "$max" | sort -V | tail -1)" = "GLIBC_2.27" ]
+          readelf -d build/libmgu_cp_probe.so | grep -q 'libpthread.so.0'
+          readelf -d build/libmgu_cp_probe.so | grep -q 'libdl.so.2'
       - name: Simulated CarPlay PCM writes
         run: |
           cd experiments/carplay_alsa
@@ -54,6 +67,7 @@ jobs:
           ! grep -q 'libmgu_cp_live' native/equalizer-dsp/server.js
           ! grep -q 'LD_PRELOAD' apps/equalizer/main.js
           ! grep -rq 'MGU_CP_LIVE_SNAPSHOT' native apps
+          ! grep -rq 'libmgu_cp_probe' native apps
   tsan:
     runs-on: ubuntu-latest
     steps:

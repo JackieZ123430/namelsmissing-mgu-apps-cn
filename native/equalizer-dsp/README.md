@@ -1,4 +1,4 @@
-# Equalizer PCM DSP 0.2.2
+# Equalizer PCM DSP 0.2.3
 
 Gemeinsamer Hintergrunddienst für tatsächlich angeschlossene PCM-Audioquellen. Sieben parametrische Peaking-Filter verarbeiten die Audiosamples vor deren Ausgabe. Die Standardeinstellung ist Bypass.
 
@@ -25,6 +25,8 @@ Der MGU Store installiert dieses Tool als Abhängigkeit von Equalizer und Video 
 ### Nativer Snapshot (Layout 1)
 
 Zusätzlich schreibt der Dienst beim Start und nach jedem erfolgreichen `set` die aktive Konfiguration als `carplay.snapshot` in dasselbe Laufzeitverzeichnis. Das Format ist ein festes, versioniertes Binärlayout (204 Byte, Little Endian, Magic `MGEQSNP1`, Layout 1, CRC-32) und in `snapshot.js` beschrieben. Geschrieben wird atomar (temporäre Datei, `fsync`, `rename`), Modus `0640`. Ein Schreibfehler ist nicht fatal; er erscheint im Status unter `nativeSnapshot.error`, die Socket-Clients arbeiten unverändert weiter.
+
+Ab 0.2.3 legt der Dienst zusätzlich eine öffentlich lesbare Kopie unter `/run/mgu-equalizer-pub/carplay.snapshot` ab (Ordner `0755`, Datei `0644`, überschreibbar mit `MGU_DSP_PUBLIC`). Grund: Der CarPlay-Prozess läuft im G21 als `cia_13002` und ist nicht in der Gruppe 12202, kann das Laufzeitverzeichnis also nicht lesen. Die Kopie enthält nur EQ-Werte; Steuer- und PCM-Socket bleiben auf die Gruppe beschränkt. Fehler dabei stehen unter `nativeSnapshot.publicError`.
 
 Die Datei ist die Schnittstelle zum **Offline-Prototyp** der CarPlay-Live-Filterung (`experiments/carplay_alsa`). Kein installierter Prozess liest sie bisher; `stockCarPlayRouted` bleibt `false`.
 
@@ -59,7 +61,7 @@ Der erste Test misst die tatsächlich verarbeiteten Samples aller sieben Bänder
 
 Es liegen noch keine Messungen zur CPU-Last, Latenz oder hörbaren Ausgabe auf dem G21 vor. Die Filterkern-Tests messen digitale Samples; sie ersetzen keinen Fahrzeugtest.
 
-## Laufzeitverhalten in 0.2.2
+## Laufzeitverhalten in 0.2.3
 
 Bei schnellen Einstellungsänderungen beendet der Prozessor die laufende 25-ms-Überblendung und übernimmt danach die jüngste wartende Konfiguration. PCM-Formate werden pro Socket ausgehandelt. Die Schnittstelle bleibt auf S16LE mit den bisherigen Abtastraten und Kanalzahlen begrenzt.
 

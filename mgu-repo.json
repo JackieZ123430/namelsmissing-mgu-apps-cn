@@ -132,7 +132,7 @@
       "requires": {
         "idrive7-renderd": "2.1.6",
         "mgu-inputgate": "1.0.0",
-        "mgu-equalizer-dsp": "0.2.2",
+        "mgu-equalizer-dsp": "0.2.3",
         "mgu-video-net": "0.1.0"
       },
       "build": {
@@ -395,7 +395,7 @@
       "requires": {
         "idrive7-renderd": "2.1.6",
         "mgu-inputgate": "1.0.0",
-        "mgu-equalizer-dsp": "0.2.2"
+        "mgu-equalizer-dsp": "0.2.3"
       },
       "build": {
         "python": "tools/build_store_app.py",
@@ -410,7 +410,7 @@
       "id": "mgu-equalizer-dsp",
       "kind": "tool",
       "title": "Equalizer PCM DSP",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "path": "native/equalizer-dsp",
       "mguHmi": [
         "ID7"
@@ -429,7 +429,7 @@
       "requires": {
         "idrive7-renderd": "2.1.6",
         "mgu-inputgate": "1.0.0",
-        "mgu-equalizer-dsp": "0.2.2"
+        "mgu-equalizer-dsp": "0.2.3"
       },
       "build": {
         "python": "tools/build_store_app.py",

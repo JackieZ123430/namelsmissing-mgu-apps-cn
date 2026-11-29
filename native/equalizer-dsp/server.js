@@ -4,13 +4,17 @@ const path = require('path');
 const net = require('net');
 const Core = require('./core');
 const Snapshot = require('./snapshot');
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 function mkdir(dir) { if (!fs.existsSync(dir)) fs.mkdirSync(dir, 0o770); }
 class Service {
     constructor(opts) {
         this.runtime = opts.runtime; this.stateFile = opts.stateFile; this.sockets = new Set(); this.streams = new Set();
         this.config = Core.defaults(); this.revision = 0; this.configError = ''; this.saved = false; this.closedFrames = 0;
-        this.snapshot = { file: path.join(this.runtime, Snapshot.FILE_NAME), layout: Snapshot.LAYOUT, revision: null, error: '' };
+        // The public copy is world-readable (EQ values only) so the CarPlay process (uid 13002,
+        // not in group tm_oap_app) can read it; control and PCM sockets stay group-restricted.
+        this.publicRuntime = opts.publicRuntime || '';
+        this.snapshot = { file: path.join(this.runtime, Snapshot.FILE_NAME), layout: Snapshot.LAYOUT, revision: null, error: '',
+            publicFile: this.publicRuntime ? path.join(this.publicRuntime, Snapshot.FILE_NAME) : '', publicError: '' };
         for (const f of [this.stateFile, this.stateFile + '.bak']) {
             try {
                 const s = JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -32,6 +36,11 @@ class Service {
     publishSnapshot() {
         try { mkdir(this.runtime); Snapshot.write(this.runtime, this.config, this.revision); this.snapshot.revision = this.revision; this.snapshot.error = ''; }
         catch (e) { this.snapshot.error = String(e.message || e); }
+        if (!this.publicRuntime) return;
+        try {
+            mkdir(this.publicRuntime); fs.chmodSync(this.publicRuntime, 0o755);
+            Snapshot.write(this.publicRuntime, this.config, this.revision, 0o644); this.snapshot.publicError = '';
+        } catch (e) { this.snapshot.publicError = String(e.message || e); }
     }
     set(config, expected) {
         if (!Number.isSafeInteger(expected) || expected !== this.revision) throw new Error('DSP settings changed; refresh first');
@@ -131,7 +140,8 @@ class Service {
 if (require.main === module) {
     process.umask(0o007);
     const s = new Service({ runtime: process.env.MGU_DSP_RUNTIME || '/run/mgu-equalizer-dsp',
-        stateFile: process.env.MGU_DSP_STATE || '/var/opt/mgu-equalizer-dsp/data/settings.json' });
+        stateFile: process.env.MGU_DSP_STATE || '/var/opt/mgu-equalizer-dsp/data/settings.json',
+        publicRuntime: process.env.MGU_DSP_PUBLIC || '/run/mgu-equalizer-pub' });
     s.start().then(() => console.log('MGU Equalizer DSP ' + VERSION + ': explicit PCM clients; stock CarPlay/radio not routed'), (e) => { console.error(e.message); process.exit(1); });
     for (const name of ['SIGINT', 'SIGTERM']) process.on(name, () => s.stop().then(() => process.exit(0)));
 }

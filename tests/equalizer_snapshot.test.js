@@ -75,6 +75,22 @@ test('service publishes the snapshot on start and after every set', () => {
         assert.strictEqual(fs.statSync(file).mode & 0o777, 0o640);
     } finally { remove(root); }
 });
+test('a world-readable public copy is published for the CarPlay process', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eq-snap-')), runtime = path.join(root, 'run'), pub = path.join(root, 'pub');
+    const umask = process.umask(0o007);
+    try {
+        const service = new Service({ runtime, publicRuntime: pub, stateFile: path.join(root, 'data', 'settings.json') });
+        const status = service.set(boosted(), 0);
+        const file = path.join(pub, Snapshot.FILE_NAME);
+        assert.deepStrictEqual(fs.readFileSync(file), fs.readFileSync(path.join(runtime, Snapshot.FILE_NAME)));
+        assert.strictEqual(Snapshot.decode(fs.readFileSync(file)).revision, 1);
+        assert.strictEqual(fs.statSync(file).mode & 0o777, 0o644);
+        assert.strictEqual(fs.statSync(pub).mode & 0o777, 0o755);
+        assert.strictEqual(fs.statSync(path.join(runtime, Snapshot.FILE_NAME)).mode & 0o777, 0o640);
+        assert.strictEqual(status.nativeSnapshot.publicFile, file);
+        assert.strictEqual(status.nativeSnapshot.publicError, '');
+    } finally { process.umask(umask); remove(root); }
+});
 test('an unwritable runtime directory is reported, not fatal', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eq-snap-')), blocker = path.join(root, 'run');
     try {

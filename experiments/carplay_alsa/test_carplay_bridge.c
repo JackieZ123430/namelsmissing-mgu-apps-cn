@@ -166,6 +166,23 @@ int main(int argc, char **argv) {
     assert(play(target) > baseline * 1.45);
     assert(stats().applied_revision == 6);
 
+    /* 7b. CarPlay follows the source rate (cinemo DeviceSampleRate 0): 44.1 kHz renegotiation keeps filtering. */
+    {
+        snd_pcm_hw_params_t cd = {2, 2, 44100, 3};
+        assert(snd_pcm_hw_params(target, &cd) == 0);
+        play(target);
+        assert(play(target) > baseline * 1.45);
+        s = stats();
+        assert(s.armed && s.rate == 44100);
+        snd_pcm_hw_params_t odd = {2, 2, 32000, 3};
+        assert(snd_pcm_hw_params(target, &odd) == 0);
+        assert(fabs(play(target) - baseline) < 1e-5); /* unsupported rate: untouched */
+        assert(!stats().armed);
+        assert(snd_pcm_hw_params(target, &okay) == 0);
+        play(target);
+        assert(play(target) > baseline * 1.45);
+    }
+
     /* 8. Bridge thread picks up a service change on its own. */
     assert(mgu_cp_live_bridge_start(snap_path, 20) == 0);
     assert(mgu_cp_live_bridge_start(snap_path, 20) != 0); /* single producer */

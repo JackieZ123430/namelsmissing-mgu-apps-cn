@@ -4,7 +4,7 @@ Der Equalizer hat sieben parametrische Bänder für verbundene PCM-Clients, eine
 
 ## Installation
 
-Im MGU Store die Quelle **NamelsMissing/mgu-apps** auf **main** aktualisieren und **Equalizer DSP** installieren. Der Store installiert den PCM-Dienst **0.2.2** und die Renderer-Abhängigkeiten. Das App-Paket wird auf der MGU mit deren SDK gebaut. Die Filterkonfiguration gehört dem Hintergrunddienst und bleibt beim Schließen der Oberfläche erhalten. Der Dienst startet über systemd. Der Store liefert den experimentellen CarPlay-Interposer nicht mit.
+Im MGU Store die Quelle **NamelsMissing/mgu-apps** auf **main** aktualisieren und **Equalizer DSP** installieren. Der Store installiert den PCM-Dienst **0.2.3** und die Renderer-Abhängigkeiten. Das App-Paket wird auf der MGU mit deren SDK gebaut. Die Filterkonfiguration gehört dem Hintergrunddienst und bleibt beim Schließen der Oberfläche erhalten. Der Dienst startet über systemd. Der Store liefert den experimentellen CarPlay-Interposer nicht mit.
 
 ## BMW-A/B-Test mit Night Drive
 

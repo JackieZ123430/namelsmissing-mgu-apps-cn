@@ -192,7 +192,7 @@ int mgu_cp_live_arm(const MguEqConfig *config) {
     if (!config || !config->enabled) return -EINVAL;
     pthread_mutex_lock(&g_lock);
     int ok = g_target && g_negotiated && mgu_eq_sample_bytes(g_format) &&
-        g_rate == 48000 && g_channels == 2 && (g_access==ACCESS_MMAP_INTERLEAVED || g_access==ACCESS_RW_INTERLEAVED) && mgu_eq_valid(config, g_rate);
+        (g_rate == 44100 || g_rate == 48000) && g_channels == 2 && (g_access==ACCESS_MMAP_INTERLEAVED || g_access==ACCESS_RW_INTERLEAVED) && mgu_eq_valid(config, g_rate);
     if (ok) {
         ok = mgu_eq_init(&g_dsp, g_rate, g_channels, config) == 0;
         if (ok) atomic_store(&g_armed, 1);
@@ -296,7 +296,7 @@ int snd_pcm_hw_params(snd_pcm_t *pcm, snd_pcm_hw_params_t *params) {
             !g_format_get(params, &format) && !g_channels_get(params, &channels) &&
             !g_rate_get(params, &rate, &direction) && !g_access_get(params, &access)) {
             g_format = format; g_channels = channels; g_rate = rate; g_access = access;
-            g_negotiated = mgu_eq_sample_bytes(format) && channels == 2 && rate == 48000 &&
+            g_negotiated = mgu_eq_sample_bytes(format) && channels == 2 && (rate == 44100 || rate == 48000) &&
                 (access == ACCESS_RW_INTERLEAVED || access == ACCESS_MMAP_INTERLEAVED);
         } else atomic_fetch_add(&g_unsupported, 1);
     }
