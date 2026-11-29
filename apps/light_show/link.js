@@ -9,6 +9,20 @@ const R = require('./rlm-control');
 const SCAN_ADDRESSES = Object.freeze([0x10, 0x17, 0x1A, 0x1C, 0x1E, 0x40, 0x43, 0x44, 0x72]);
 const IDENTITY_DID = [0xF1, 0x50];
 
+// The head unit's diagnostic transport turns a request away (APP_REQUEST_TEMPORARILY_NOT_ACCEPTED)
+// while it is still busy - with our previous request whose reply came late, the tail of a
+// functional scan, or another app / BMW service (more control units, e.g. G05, keep it busy
+// longer). A refused request never reached the car, so retrying it is safe. Identity reads and
+// releases (STOP, OFF, default session) wait longest; show steps only briefly to keep the rhythm.
+function busyRetry(identityOnly, release, session) {
+    if (identityOnly) return { maxRetries: 6, retryBaseMs: 250 };       // up to ~5 s
+    if (release) return { maxRetries: 8, retryBaseMs: 150 };            // up to ~5.4 s
+    if (session) return { maxRetries: 5, retryBaseMs: 150 };            // up to ~2.3 s
+    return { maxRetries: 3, retryBaseMs: 100 };                         // up to ~0.6 s
+}
+
+const timingRetries = (identityOnly, release, session) => busyRetry(identityOnly, release, session).maxRetries;
+
 function requireMatch(address, actual, expected) {
     if (expected && actual !== expected) throw new Error('Module 0x' + address.toString(16).toUpperCase() +
         ' changed from ' + expected + ' to ' + actual + '. Scan the vehicle again in Vehicle.');
@@ -17,7 +31,7 @@ function requireMatch(address, actual, expected) {
 class Link {
     constructor(signals, log, changed, options) {
         this.allowExperimental = (options && options.allowExperimental) || (() => false);
-        this.diag = new Diag(signals, log); this.diag.quiet = true;
+        this.diag = new Diag(signals, log); this.diag.quiet = true; this.diag.busyLog = false;   // busy retries are counted per trace row
         this.log = log; this.changed = changed || (() => {});
         this.available = false; this.index = null; this.identifiedAt = 0;
         this.trace = []; this._busy = false;
@@ -69,10 +83,13 @@ class Link {
         const record = this.record({ address, step, tx: P.hex([sid].concat(data)) });
         const start = Date.now();
         try {
-            const timing = identityOnly ? { maxRetries: 0, callTimeoutMs: 1200, hardTimeoutMs: 3200, pendingTimeoutMs: 2200 } : {
-                maxRetries: 0, callTimeoutMs: 700, hardTimeoutMs: 1200, pendingTimeoutMs: 800,
-            };
-            const u = await this.diag.physical(address, sid, data, identityOnly ? 1400 : release ? 800 : 400, replyTo(sid, data), timing);
+            const timing = Object.assign(identityOnly ? { callTimeoutMs: 1200, hardTimeoutMs: 3200, pendingTimeoutMs: 2200 } : {
+                callTimeoutMs: 700, hardTimeoutMs: 1200, pendingTimeoutMs: 800,
+            }, busyRetry(identityOnly, release, session));
+            const busyBefore = this.diag.busy || 0;
+            let u;
+            try { u = await this.diag.physical(address, sid, data, identityOnly ? 1400 : release ? 800 : 400, replyTo(sid, data), timing); }
+            finally { const busy = (this.diag.busy || 0) - busyBefore; if (busy) record.busy = busy; }
             record.ms = Date.now() - start; record.rx = u ? (sid === 0x22 && data[0] === 0x3F && u[0] === 0x62 ? '62 3F 06 [vehicle order redacted]' : P.hex(sid === 0x22 && data[0] === 0xF1 && u[0] === 0x62 ? u.slice(0, 6) : u)) : 'TIMEOUT';
             if (generation !== this.generation) throw new Error('Diagnostic connection changed during request to ' + controller);
             if (!u || !u.length) throw new Error(controller + ' reply timed out');
@@ -86,6 +103,9 @@ class Link {
             }
             return u;
         } catch (e) {
+            if (/transport refused: .*(TEMPORARILY_NOT_ACCEPTED|BUSY)/i.test(String(e.message || e)))
+                e.message = String(e.message) + ' (head unit diagnostics stayed busy after ' + (timingRetries(identityOnly, release, session)) +
+                    ' retries - close other diagnostic apps, wait a few seconds and try again)';
             record.error = String(e.message || e); this.log.warn('Light Show ' + controller + ' ' + record.tx + ': ' + record.error); throw e;
         } finally { this._busy = false; }
     }
@@ -145,7 +165,7 @@ class Link {
         const start = Date.now();
         try {
             const replies = await this.diag.functional(0x22, IDENTITY_DID, Object.assign({ idleMs: 3000, maxMs: 15000,
-                sendOptions: { maxRetries: 1, retryBaseMs: 500, callTimeoutMs: 2200 } }, options || {}));
+                sendOptions: { maxRetries: 4, retryBaseMs: 500, callTimeoutMs: 2200 } }, options || {}));
             if (generation !== this.generation) throw new Error('Diagnostic connection changed during vehicle scan');
             const ids = new Map();
             replies.forEach((u, address) => {
@@ -196,3 +216,4 @@ class Link {
 }
 module.exports = Link;
 module.exports.SCAN_ADDRESSES = SCAN_ADDRESSES;
+module.exports.busyRetry = busyRetry;

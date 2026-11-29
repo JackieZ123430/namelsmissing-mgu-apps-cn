@@ -94,13 +94,17 @@ function profile(ids, method, now) {
  * Read all units and recheck missing light addresses individually. If a known module
  * doesn't answer, keep its last identity for display and require a fresh one before control.
  */
-async function scan(link, log, progress, { previous, check = () => {} } = {}) {
+async function scan(link, log, progress, { previous, check = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
     const say = progress || (() => {});
     let ids = new Map(), method = 'functional 22 F1 50', note = null;
     check();
     say('Scanning for modules...');
     try { ids = await link.scan(); }
-    catch (e) { note = 'Functional scan failed: ' + (e.message || e); method = 'physical 22 F1 50'; if (log) log.warn('Light Show scan: ' + note); }
+    catch (e) {
+        note = 'Functional scan failed: ' + (e.message || e); method = 'physical 22 F1 50'; if (log) log.warn('Light Show scan: ' + note);
+        // the transport was busy: give it a moment before the individual checks queue up behind it
+        if (/TEMPORARILY_NOT_ACCEPTED|BUSY/i.test(note)) { say('Diagnostics busy, waiting...'); await sleep(2000); }
+    }
     const missing = LIGHT_ADDRESSES.filter((address) => !ids.get(address));
     if (missing.length) method += ' + individual checks';
     async function checkAddress(address) {

@@ -172,10 +172,11 @@ class Diag extends EventEmitter {
             };
             this.on('frame', onFrame);
             this.on('tasError', onError); this.on('tasReject', onReject);
-            if (opts && opts.hardTimeoutMs) hardTimer = setTimeout(() => finish(null), opts.hardTimeoutMs);
         });
         try { this._check(await this.send(target, sid, data, opts)); } catch (e) { finish(null); throw e; }
-        if (!done && !t) t = setTimeout(() => finish(null), timeoutMs || 4000); // from when the transport took it
+        // both timers run from when the transport took the request: send() may have waited out busy verdicts
+        if (!done && opts && opts.hardTimeoutMs) hardTimer = setTimeout(() => finish(null), opts.hardTimeoutMs);
+        if (!done && !t) t = setTimeout(() => finish(null), timeoutMs || 4000);
         const result = await got;
         if (!result && transportError) throw new Error('Reply timed out (' + transportError + ' observed; source not correlated)');
         return result;

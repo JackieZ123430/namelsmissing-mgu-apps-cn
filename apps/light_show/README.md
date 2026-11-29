@@ -1,4 +1,4 @@
-# Light Show 0.4.8
+# Light Show 0.4.9
 
 Exterior light shows for BMW G-series cars with the iDrive 7 head unit (MGU), in the spirit of
 Bimmerlight: pick lights, pick an effect, start, from the BMW screen or from your phone.
@@ -187,8 +187,19 @@ path without opening an extended session or sending another locator OFF. New mar
 a matched locator refusal from a timeout. The cause of the vehicle's refusal and behavior of
 its locator timer still require confirmation on the affected BDC software version.
 
+### "transport refused: APP_REQUEST_TEMPORARILY_NOT_ACCEPTED"
+
+This verdict comes from the head unit itself, not from the car: its diagnostic transport is still
+busy (with a late reply to the previous request, the end of the vehicle scan, or another app or
+BMW service) and did not send the request. Since 0.4.9 such a request is retried with a short,
+bounded pause: identity reads and releases (STOP, OFF, default session) for up to about 5 s,
+session and keepalive requests for about 2 s, show steps for about 0.6 s. The reply timeouts start
+only once the transport has accepted the request. The trace shows `transport busy xN` for every
+request that had to wait. If the verdict still appears, close other diagnostic apps (Ambient
+Lighting, DPF Monitor, Light Flasher, cluster apps that poll the car) and scan again.
+
 ## Tests
 
 ```sh
-node --test tests/light_show.test.js tests/light_show_ui.test.js
+node --test tests/light_show.test.js tests/light_show_ui.test.js tests/light_show_busy.test.js
 ```
