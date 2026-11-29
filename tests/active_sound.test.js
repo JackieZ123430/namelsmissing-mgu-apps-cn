@@ -352,12 +352,12 @@ function fakeAm(opts) {
 /* ---------- head unit overlay: BMW app channel OapGenericOverlay via the BMW player ---------- */
 const { OverlayOutput, streamHeader } = require(APP + '/overlay');
 function fakeOverlayCar(opts) {
-    const o = Object.assign({ acceptUrl: true, sourceBusy: false }, opts || {});
+    const o = Object.assign({ acceptUrl: true, sourceBusy: false, errorWhen: null }, opts || {});
     const st = { calls: [], links: [{ mainConnectionID: 7, sourceID: 266, sinkID: 1024, connectionState: 'CS_CONNECTED' }], reads: [] };
     if (o.sourceBusy) st.links.push({ mainConnectionID: 9, sourceID: 1048, sinkID: 1024, connectionState: 2 });
     st.signals = {
         proxy: async (iface, inst) => iface + '@' + inst,
-        on: async () => {},
+        on: async (p, ev, fn) => { if (ev === 'playbackErrorEvent') st.onError = fn; },
         call: async (proxy, m, args) => {
             st.calls.push([proxy.split('@')[1], m, args]);
             if (m === 'getListMainSources') return { amError: 'E_OK', listMainSources: [{ name: 'CarPlayMedia', sourceID: 266 }, { name: 'OAPGenericOverlay', sourceID: 1048 }] };
@@ -367,6 +367,8 @@ function fakeOverlayCar(opts) {
             if (m === 'disconnect') { st.links = st.links.filter((c) => c.mainConnectionID !== args.mainConnectionID); return { amError: 'E_OK' }; }
             if (m === 'sendButtonEvent') return { EntError: 'OK' };
             if (m === 'playFile') {
+                st.played = (st.played || []).concat(args.path); st.playAt = Date.now();
+                if (o.errorWhen && o.errorWhen(args.path, st.played.length)) { setTimeout(() => st.onError && st.onError({ error: 'FORMAT', n: st.played.length }), 20); return { EntError: 'OK' }; }
                 if (/^http:/.test(args.path)) {
                     if (!o.acceptUrl) return { EntError: 'NOT_SUPPORTED' };
                     // the 'player' reads the stream like a media engine would
@@ -396,8 +398,8 @@ function fakeOverlayCar(opts) {
     await new Promise((r) => setTimeout(r, 400));
     const got = Buffer.concat(car.reads);
     assert.strictEqual(car.status, 200); assert.strictEqual(got.toString('ascii', 0, 4), 'RIFF');
-    const secs = (got.length - 44) / 4 / 48000;
-    assert.ok(secs > 0.05 && secs < 0.7, 'paced by the clock, never ahead: ' + secs.toFixed(2) + ' s in 0.4 s');
+    const secs = (got.length - 44) / 4 / 48000, wall = (Date.now() - car.playAt) / 1000;
+    assert.ok(secs > 0.05 && secs < wall + 0.2, 'paced by the clock, never ahead: ' + secs.toFixed(2) + ' s in ' + wall.toFixed(2) + ' s');
     await ov.stop();
     assert.ok(car.calls.some((c) => c[1] === 'sendButtonEvent' && c[2].button === 'STOP'), 'STOP before disconnect');
     assert.deepStrictEqual(car.links.map((c) => c.mainConnectionID), [7], 'only the own overlay connection removed');
@@ -412,6 +414,28 @@ function fakeOverlayCar(opts) {
     car.fifoStream.destroy();
     await ov.stop();
     assert.ok(!fs.existsSync(dir), 'pipe removed');
+    // player accepts playFile but reports playback errors: sized stream, then pipe, then the test file
+    car = fakeOverlayCar({ errorWhen: (p) => !/engine-test\.wav$/.test(p) });
+    let report = null;
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; },
+        testWav: async () => streamHeader(48000, 4 * 4800), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    assert.strictEqual(await ov.start(), true);
+    assert.deepStrictEqual(report.attempts.map((a) => a.mode + ':' + a.result), ['url:playback error', 'url-sized:playback error', 'fifo:playback error', 'file:playing']);
+    assert.ok(/FORMAT/.test(report.attempts[0].error), 'error payload recorded');
+    assert.ok(/active-sound-overlay|did not|test file/i.test(ov.detail) || /Overlay test file/.test(ov.detail), ov.detail);
+    const testFile = car.played[3]; assert.ok(fs.existsSync(testFile) && (fs.statSync(testFile).mode & 0o777) === 0o644);
+    await ov.stop();
+    assert.ok(!fs.existsSync(testFile), 'test file removed');
+    // nothing plays at all -> start fails with a summary of every attempt
+    car = fakeOverlayCar({ errorWhen: () => true });
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; },
+        testWav: async () => streamHeader(48000, 0), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    assert.strictEqual(await ov.start(), false);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(/did not play any input/.test(ov.detail) && report.attempts.length === 4, ov.detail);
+    assert.deepStrictEqual(car.links.map((c) => c.mainConnectionID), [7], 'own link removed after failure');
+    // finite header announces the length
+    assert.strictEqual(streamHeader(48000, 400).readUInt32LE(40), 400);
     // overlay source used by another app: refuse, connect nothing
     car = fakeOverlayCar({ sourceBusy: true });
     ov = new OverlayOutput(car.signals, () => Buffer.alloc(0), { port: 0 });

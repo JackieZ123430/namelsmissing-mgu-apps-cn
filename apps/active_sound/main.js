@@ -19,7 +19,7 @@ const G = require('./kit/gauges');
 const Car = require('./kit/car');
 const E = require('./engines');
 const M = require('./mapping');
-const { LivePlayer, exportDrive } = require('./player');
+const { LivePlayer, exportDrive, renderDrive } = require('./player');
 const { HuRoute } = require('./hu_route');
 const { OverlayOutput } = require('./overlay');
 const { WebServer } = require('./web-server');
@@ -92,8 +92,15 @@ mgu.run({
         } });
         player.setCharacter(cfg.character);
         huBackend = player.backend();
-        const overlay = ctx.signals ? new OverlayOutput(ctx.signals, (n) => player.synth.renderS16(n), { log, onState: (s) => {
-            if (s.status === 'error') say('Overlay: ' + s.detail);
+        const overlay = ctx.signals ? new OverlayOutput(ctx.signals, (n) => player.synth.renderS16(n), { log,
+            testWav: () => renderDrive(profile(), { seconds: 6, rate: 48000, tune: tuneOf(), character: cfg.character }),
+            report: (r) => { try { fs.writeFileSync(path.join(ctx.dataDir, 'active-sound-overlay-report.json'), JSON.stringify(r, null, 1)); } catch (e) { log.warn('overlay report: ' + e.message); } },
+            onState: (s) => {
+            if (s.status === 'error') {
+                say('Overlay: ' + s.detail);
+                // the player refused every input: do not hammer it every 15 s
+                if (/did not play|not accepted/.test(s.detail)) ovRetryAt = Date.now() + 5 * 60000;
+            }
             log.info('overlay ' + s.status + (s.detail ? ': ' + s.detail : ''));
             dirty = true;
         } }) : null;
