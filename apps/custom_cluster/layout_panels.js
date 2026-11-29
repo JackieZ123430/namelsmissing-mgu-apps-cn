@@ -26,13 +26,16 @@ const READ_BOX={dx:90,dy:118,w:204,h:122};
 const SIDES=[{key:'speed',x:18,y:130,max:260,unit:'km/h'},
     {key:'rpm',x:1518,y:130,max:6000,unit:'1/min x1000'}];
 /** Draw on a canvas in design units (U) while it is SIZE pixels large. */
-function scaled(cv,k){
+// Works on a pixel Canvas and on the HMI Recorder alike (only vector calls),
+// so the centre-screen page draws the same artwork without pixel images.
+function scaled(cv,k,ox,oy){
+    ox=ox||0; oy=oy||0;
     return {d:cv.d,labels:cv.labels,
-        circle:(x,y,r,c)=>cv.circle(x*k,y*k,r*k,c),
-        arc:(x,y,r0,r1,a0,a1,c,o)=>cv.arc(x*k,y*k,r0*k,r1*k,a0,a1,c,o),
-        line:(xa,ya,xb,yb,w,c)=>cv.line(xa*k,ya*k,xb*k,yb*k,w*k,c),
-        fillRect:(x,y,w,h,c)=>cv.fillRect(x*k,y*k,w*k,h*k,c),
-        text:(t,x,y,z,c,o)=>cv.text(t,x*k,y*k,z*k,c,o)};
+        circle:(x,y,r,c)=>cv.circle(ox+x*k,oy+y*k,r*k,c),
+        arc:(x,y,r0,r1,a0,a1,c,o)=>cv.arc(ox+x*k,oy+y*k,r0*k,r1*k,a0,a1,c,o),
+        line:(xa,ya,xb,yb,w,c)=>cv.line(ox+xa*k,oy+ya*k,ox+xb*k,oy+yb*k,w*k,c),
+        fillRect:(x,y,w,h,c)=>cv.fillRect(ox+x*k,oy+y*k,w*k,h*k,c),
+        text:(t,x,y,z,c,o)=>cv.text(t,ox+x*k,oy+y*k,z*k,c,o)};
 }
 // Cover plates: as large as possible without entering the nominal centre
 // map aperture (x 416..1504), the top telltale row (y < 48) or the bottom
@@ -155,7 +158,12 @@ ${calls.join('\n')}
 }
 function face(layout,side,accent,Canvas){
     if(!NAMES[layout])throw Error('Unsupported layout '+layout);
-    const out=new Canvas(SIZE,SIZE).clear([0,0,0,0]),cv=scaled(out,SIZE/U);
+    const out=new Canvas(SIZE,SIZE).clear([0,0,0,0]);
+    paintFace(scaled(out,SIZE/U),layout,side,accent);
+    return out;
+}
+/** Face artwork in design units (256) on any surface (see scaled()). */
+function paintFace(cv,layout,side,accent){
     const white='#e7edf5',dim='#8696a7',bg=layout==='classic'?'#141510':'#0a1018';
     const track='#2b3846',trackHi='#3c4b5c';
     if(layout==='classic'){
@@ -218,7 +226,6 @@ function face(layout,side,accent,Canvas){
         cv.line(28,68,228,68,3,accent);
         cv.text(side.key==='rpm'?'ENGINE':'SPEED',128,190,19,dim,{align:'center',literal:true});
     }
-    return out;
 }
 // Secondary live line: selector/gear on the speed side, oil and coolant
 // temperature on the rev-counter side. Missing values are shown as '--'.
@@ -241,7 +248,12 @@ function infoText(side,data){
 function readout(side,data,accent,Canvas){
     // Transparent background: the face behind is already dark, and labels
     // near the readout (Classic 120/3) are not cut by an opaque box.
-    const out=new Canvas(READ_W,READ_H).clear([0,0,0,0]),cv=scaled(out,READ_S);
+    const out=new Canvas(READ_W,READ_H).clear([0,0,0,0]);
+    paintReadout(scaled(out,READ_S),side,data,accent);
+    return out;
+}
+/** Readout in design units (160 x 96) on any surface. */
+function paintReadout(cv,side,data,accent){
     const v=valueOf(side,data);
     const str=v===null?'--':side.key==='speed'?String(Math.round(v)):(v/1000).toFixed(1);
     cv.text(str,80,38,34,'#f1f5fa',{align:'center',font:'num',literal:true});
@@ -251,7 +263,6 @@ function readout(side,data,accent,Canvas){
     else cv.text(info,80,79,14,'#d3dce6',{align:'center',literal:true});
     cv.fillRect(20,89,120,2,'#394651');
     if(v!==null)cv.fillRect(20,89,Math.round(120*clamp(v/side.max,0,1)),2,accent);
-    return out;
 }
 function valueKey(side,data){
     const v=valueOf(side,data);if(v===null)throw Error('Invalid live '+side.key);
@@ -373,5 +384,5 @@ function outlines(layout){
     const base=layout==='classic'||layout==='sixwb'?'classic':'oem';
     return SIDES.map(side=>path(base,side).map(p=>[side.x+p[0]*DRAW/U,side.y+p[1]*DRAW/U]));
 }
-module.exports={buildLayout,outlines,edgeColor,U,updateLayout,drawLayoutPreview,drawProgress,face,readout,point,path,markerRect,
+module.exports={paintFace,paintReadout,scaled,buildLayout,outlines,edgeColor,U,updateLayout,drawLayoutPreview,drawProgress,face,readout,point,path,markerRect,
     progressShader,coverShader,infoText,gearText,NAMES,SIDES,COVERS,SIZE,DRAW,READ_W,READ_H,ticks,fraction,DOT_FS};

@@ -1,6 +1,6 @@
 'use strict';
-// 0.7.0: start-up intro, needle sweep, eased gauges, driving-mode colours, and
-// coexistence with Cluster Lyrics (exclusive and "with Waze") on one renderer.
+// 0.7.x: intro disabled (KOMBI restart on the car), crash guard, needle sweep,
+// eased gauges, driving-mode colours, coexistence with Cluster Lyrics.
 const assert = require('assert');
 // The store build bundles kit/runtime as ./kit; map it for this test.
 const Module = require('module');
@@ -88,31 +88,31 @@ try {
     assert.ok(lyr().length >= 4 && lyr().every(l => l.target === 'map'), 'lyrics only in the map window');
 
     const c = new ClusterLayers(log, null, new SharedRenderer('custom_cluster'));
+    const idle = () => c.cr.emit('status', 'target panel: slot 0x203 scene 0x1 1920x720: idle; scene published\nslot 0x203 status 1: 0x1 class 0 map 0');
+    // 0.7.2: the intro made the KOMBI display service restart on the car. It
+    // must not start for any stored setting.
+    for (const intro of ['start', 'always', 'lab', undefined]) {
+        c.settings(settings({ intro }));
+        clock += 1000; idle(); parked(c);
+        assert.strictEqual(c.armPanel(), true, 'parked test starts');
+        assert.strictEqual(intros().length, 0, 'no intro layer (' + intro + ')');
+        assert.strictEqual(c.status().introPlaying, false);
+        assert.ok(ours().every(l => l.x + l.w <= 416 || l.x >= 1504), 'layout keeps the centre free');
+        c.restoreOriginal();
+    }
     c.settings(settings());
-    parked(c);
-    const armed = c.armPanel();
-    assert.strictEqual(armed, true, 'parked test starts');
-    assert.strictEqual(intros().length, 1, 'intro on the first show');
-    assert.ok(c.status().introPlaying);
-    const intro = intros()[0];
-    assert.strictEqual(intro.z, 30, 'intro above the layout');
-    assert.strictEqual(intro.contend, false);
-    assert.strictEqual(intro.target, 'panel', 'never the map target: lyrics/Waze layers are untouched');
-    assert.ok(steady().every(l => l.x + l.w <= 416 || l.x >= 1504), 'layout keeps the centre free');
-    assert.ok(ours().every(l => l.visible === true), 'all shown after initialisation');
-    run(c, 3000);
-    assert.ok(intro.uniforms.u_t[0] > 2.5 && intro.uniforms.u_t[0] < 3.5, 'intro clock runs');
-    assert.ok(lyr().every(l => l.visible === true), 'lyrics still shown while the intro plays');
-    run(c, 5000);
-    assert.strictEqual(intros().length, 0, 'intro layer dropped after 7.3 s');
-    assert.strictEqual(c.status().panelActive, true, 'layout stays');
+    clock += 1000; idle(); parked(c);
+    assert.strictEqual(c.armPanel(), true);
+    assert.ok(ours().every(l => l.visible === true && l.target === 'panel' && l.contend === false));
+    run(c, 1700);
     const bands = steady().filter(l => l.kind === 'effect' && /u_fraction/.test(l.fs || ''));
     assert.strictEqual(bands.length, 2);
     bands.forEach(b => {
         const h = b.history.filter(x => x[0] === 'u_fraction').map(x => x[1]);
-        assert.ok(Math.max(...h) > 0.99, 'needle sweep under the fading intro');
+        assert.ok(Math.max(...h) > 0.99, 'needle sweep right after showing');
         assert.ok(h[h.length - 1] < 0.2, 'back to the live value');
     });
+    assert.ok(lyr().every(l => l.visible === true), 'lyrics still shown');
     // smooth: a jump in RPM arrives over several uniform messages
     const rpmBand = bands.find(b => b.x >= 1504), before = rpmBand.history.length;
     run(c, 1000, 3000);
@@ -123,11 +123,8 @@ try {
     c.settings(settings({ colorMode: 'drive' }));
     parked(c);
     assert.strictEqual(c.status().panelActive, false, 'a settings change releases the test (as before)');
-    clock += 1000;
-    c.cr.emit('status', 'target panel: slot 0x203 scene 0x1 1920x720: idle; scene published\nslot 0x203 status 1: 0x1 class 0 map 0');
-    parked(c);
+    clock += 1000; idle(); parked(c);
     assert.strictEqual(c.armPanel(), true);
-    assert.strictEqual(intros().length, 0, "'once per start': no second intro in the same process");
     const count = ours().length;
     c.setDriveMode('sport');
     assert.strictEqual(ours().length, count, 'recoloured in place');
@@ -136,34 +133,25 @@ try {
     assert.ok(followsDriveMode({ layout: 'sixwb', sixwbTheme: 'drive' }));
     assert.strictEqual(c.status().driveMode, 'sport');
 
-    // leaving P during an intro drops everything, intro included
-    c.restoreOriginal();
-    c.settings(settings({ intro: 'always', colorMode: 'drive' }));
-    clock += 1000;
-    c.cr.emit('status', 'target panel: slot 0x203 scene 0x1 1920x720: idle; scene published\nslot 0x203 status 1: 0x1 class 0 map 0');
-    parked(c);
-    assert.strictEqual(c.armPanel(), true);
-    assert.strictEqual(intros().length, 1, "'every time' plays again");
+    // leaving P releases everything; lyrics untouched
     c.sample({ speed: 0, rpm: 800, stage: 'D', gear: 1, receivedAt: { speed: clock, rpm: clock } });
-    assert.strictEqual(ours().length, 0, 'leaving P releases layout and intro');
+    assert.strictEqual(ours().length, 0, 'leaving P releases the layout');
     assert.ok(lyr().length >= 4, 'lyrics layers untouched');
 
-    // 6WB gets the intro and sweep too
-    c.settings(settings({ layout: 'sixwb', intro: 'always' }));
-    clock += 1000;
-    c.cr.emit('status', 'target panel: slot 0x203 scene 0x1 1920x720: idle; scene published\nslot 0x203 status 1: 0x1 class 0 map 0');
-    parked(c);
+    // crash guard: KOMBI display service lost while shown (as on the car,
+    // 13:33:41 "target panel: unavailable - display service not available")
+    c.settings(settings({ layout: 'sixwb', kombiAuto: 'parked' }));
+    clock += 1000; idle(); parked(c);
     assert.strictEqual(c.armPanel(), true);
-    assert.strictEqual(intros().length, 1);
+    assert.ok(ours().length > 0);
+    c.cr.emit('target', 'panel', 'unavailable', null, 'display service not available');
+    assert.strictEqual(ours().length, 0, 'released immediately, not after the test time');
+    assert.ok(/KOMBI display restarted/.test(c.status().disarmReason), 'reason: ' + c.status().disarmReason);
+    assert.ok(c.status().kombiFault);
+    for (let i = 0; i < 20; i++) { clock += 500; idle(); parked(c); c.autoTick(); c.apply(); }
+    assert.strictEqual(ours().length, 0, 'automatic mode does not show it again in this run');
+    assert.ok(/paused: KOMBI restarted/.test(c.status().autoReason));
     c.restoreOriginal();
-
-    // intro off
-    c.settings(settings({ intro: 'off' }));
-    clock += 1000;
-    c.cr.emit('status', 'target panel: slot 0x203 scene 0x1 1920x720: idle; scene published\nslot 0x203 status 1: 0x1 class 0 map 0');
-    parked(c);
-    assert.strictEqual(c.armPanel(), true);
-    assert.strictEqual(intros().length, 0, 'off');
 
     // --- lyrics "with Waze": transparent footer, guide_hold on, never contending, still beside our layout
     lyrics.configure({ layoutMode: 'withWaze' });
@@ -174,10 +162,10 @@ try {
         'Waze keeps its map; lyrics only add the footer');
     assert.ok(ours().every(l => l.target === 'panel' && l.contend === false));
     // Renderer limits: 64 layers per app, 96 together (Cluster Layouts README).
-    assert.ok(ours().length + 1 <= 64, 'layout plus intro well inside the per-app limit');
+    assert.ok(ours().length <= 64, 'inside the per-app limit');
     assert.ok(service.layers.size + 1 <= 96, 'plenty of room for Waze on cluster');
     c.close();
-    console.log('Custom Cluster intro, sweep, motion, driving-mode colour and lyrics/Waze coexistence tests passed');
+    console.log('Custom Cluster intro-off, crash guard, sweep, motion, driving-mode colour and lyrics/Waze coexistence tests passed');
 } finally {
     Date.now = real;
 }

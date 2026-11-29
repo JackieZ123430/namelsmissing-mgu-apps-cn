@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Custom Cluster 0.7.1 - KOMBI-only test control and lightweight main status page.
+ * Custom Cluster 0.7.2 - KOMBI-only test control and lightweight main status page.
  * Stock is the default. Real values only can reach cluster-render; emulator
  * and demo values stay exclusively on the centre-screen preview.
  */
@@ -145,7 +145,7 @@ mgu.run({
                 kombiAuto: settings.get('kombiAuto') === 'parked' ? 'parked' : 'off',
                 gearDisplay: ['selector', 'gear_estimate'].indexOf(settings.get('gearDisplay')) >= 0 ? settings.get('gearDisplay') : 'gear',
                 coverOriginal: settings.get('coverOriginal') !== false,
-                intro: ['start', 'always', 'off'].indexOf(settings.get('intro')) >= 0 ? settings.get('intro') : 'start',
+                intro: 'off', // 0.7.2: disabled after the KOMBI restart in 0.7.1
                 needleSweep: settings.get('needleSweep') !== false,
                 panelTestMode: 'selected_layout', panelTarget: 'panel' });
             waze.setChoice(settings.get('wazeMap'));
@@ -449,10 +449,8 @@ mgu.run({
                 const data=Object.assign({},previewData||{},{gearMode:settings.get('gearDisplay')});
                 renderMainPage(cv,t,G,{st,layout,accentHex:color,data,waze:'Waze: '+waze.status,
                     driveMode:DRIVE_NAMES[driveModeName]||driveModeName,
-                    intro:({start:'once per start',always:'every time',off:'off'}[settings.get('intro')]||'once per start')+
-                        ' · '+(settings.get('needleSweep')===false?'no sweep':'sweep'),
-                    testNotice,sixwbTheme:sixwbThemeOf(activeOptions)},
-                    require('./kit/canvas').Canvas);
+                    intro:'intro off · '+(settings.get('needleSweep')===false?'no sweep':'sweep'),
+                    testNotice,sixwbTheme:sixwbThemeOf(activeOptions)});
                 await ui.image('MAIN_GFX',cv);
                 lastUiError='';
             } catch(e){

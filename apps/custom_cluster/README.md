@@ -1,4 +1,16 @@
-# Custom Cluster 0.7.1 — BMW G21 / MGU iDrive 7
+# Custom Cluster 0.7.2 — BMW G21 / MGU iDrive 7
+
+
+## 0.7.2 — fixes after the first car test (29.11.2026)
+
+**KOMBI restarted during a 6WB test (13:33:39-41).** The start-up intro appeared at 13:33:39; at 13:33:41 the KOMBI reported `target panel: unavailable - display service not available`, the cluster went black and booted again. The intro (one 1904×548 GLSL effect with loops and many segment tests per pixel) is the prime suspect: far heavier than anything shown before on the KOMBI GPU. Measures:
+- **Intro disabled.** The setting is gone; no stored value can start it. The module stays in the repo for later bench work only.
+- **Crash guard (new).** If the panel target becomes *unavailable* while our layers are shown, everything is released at once (before: kept until the test time ran out), the reason is shown and logged, and the automatic parked mode stays paused until the app restarts. The main page shows "KOMBI restarted during a test".
+- Needle sweep and eased gauges stay: they only send two numbers per frame to the existing needle/band shaders.
+
+**Main page error "Recorder.blit: not a layer".** On the car the page surface is the HMI Recorder, which cannot blit plain pixel images (the PC preview and the 0.7.1 test used a pixel Canvas, so it passed here). The page now draws the instrument artwork with vector calls only (`paintFace` / `paintReadout` through a scale/offset proxy). The test now draws on the real Recorder and plays it back; it reproduces the 0.7.1 error with the old code.
+
+**Not verified on the car:** that 0.7.2 runs the 6WB and shared layouts without a KOMBI restart; the cause of the restart is inferred from the log timing, not proven.
 
 
 ## 0.7.1 — new main page on the centre screen

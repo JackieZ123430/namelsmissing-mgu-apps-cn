@@ -10,6 +10,10 @@ Module._resolveFilename = function (req, parent, ...rest) {
     return resolve0.call(this, req, parent, ...rest);
 };
 const { Canvas } = require('../kit/runtime/canvas.js');
+// On the car ctx.canvas() is the Recorder (kit/runtime/record.js), not a pixel
+// Canvas: 0.7.1 crashed there with "Recorder.blit: not a layer". Draw on the
+// real Recorder and play the recording back to check pixels.
+const { Recorder, play } = require('../kit/runtime/record.js');
 const G = require('../kit/runtime/gauges.js');
 const T = require('../kit/runtime/themes.js');
 const P = require('../apps/custom_cluster/main_page.js');
@@ -26,18 +30,23 @@ const sum = (cv, x, y, w, h) => { let s = 0; for (let j = y; j < y + h; j++) for
 for (const layout of ['stock', 'sixwb', 'oem', 'g80', 'sport', 'classic', 'minimal']) {
     for (const [name, extra] of Object.entries(states)) {
         const st = Object.assign({}, base, extra);
-        const t = T.theme('m_tricolour'), cv = new Canvas(1600, 520).clear(t.bg);
-        P.renderMainPage(cv, t, G, { st, layout, accentHex: '#4db8ff', data: { speed: st.speedKmh, rpm: st.engineRpm, stage: st.gearLabel, oil: 90, coolant: 88 },
-            waze: 'Waze: unchanged', driveMode: 'Comfort', intro: 'once per start · sweep', testNotice: 'Select a layout', sixwbTheme: 'comfort' }, Canvas);
+        const t = T.theme('m_tricolour'), rec = new Recorder(1600, 520).clear(t.bg);
+        P.renderMainPage(rec, t, G, { st, layout, accentHex: '#4db8ff', data: { speed: st.speedKmh, rpm: st.engineRpm, stage: st.gearLabel, oil: 90, coolant: 88 },
+            waze: 'Waze: unchanged', driveMode: 'Comfort', intro: 'once per start · sweep', testNotice: 'Select a layout', sixwbTheme: 'comfort' });
+        const cv = new Canvas(1600, 520);
+        play(rec.words(), cv);
         assert.ok(sum(cv, P.MINI.x, P.MINI.y, P.MINI.w, P.MINI.h) > 0, layout + '/' + name + ': miniature drawn');
         assert.ok(sum(cv, 1100, 52, 476, 400) > 0, layout + '/' + name + ': status cards drawn');
     }
 }
-// Faces are cached: a second frame is much cheaper than the first.
+// Recording a full page is cheap (no pixel work in JavaScript).
 const t = T.theme(), st = Object.assign({}, base), m = { st, layout: 'classic', accentHex: '#ff3344', data: { speed: 0, rpm: 800 },
     waze: '', driveMode: 'Sport', intro: 'off', testNotice: '', sixwbTheme: 'sport' };
-let t0 = Date.now(); P.renderMainPage(new Canvas(1600, 520), t, G, m, Canvas); const first = Date.now() - t0;
-t0 = Date.now(); P.renderMainPage(new Canvas(1600, 520), t, G, m, Canvas); const again = Date.now() - t0;
-assert.ok(again <= first + 5, 'cached faces');
-assert.ok(again < 250, 'a 2 Hz page frame stays cheap (' + again + ' ms)');
+P.renderMainPage(new Recorder(1600, 520), t, G, m);
+const t0 = Date.now();
+for (let i = 0; i < 10; i++) P.renderMainPage(new Recorder(1600, 520), t, G, m);
+assert.ok((Date.now() - t0) / 10 < 40, 'recording a page frame stays cheap');
+// No pixel images or canvas blits anywhere in the page code.
+const src = require('fs').readFileSync(require.resolve('../apps/custom_cluster/main_page.js'), 'utf8');
+assert.ok(!/\.blit\(|drawImage|\.image\(|new Canvas/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), 'vector calls only');
 console.log('Custom Cluster main page tests passed');

@@ -8,6 +8,7 @@ const { GaugeMotion } = require('./gauge_motion.js');
 const Intro = require('./intro_shader.js');
 const Panels = require('./layout_panels.js');
 const Dials = require('./sixwb_dials.js');
+const INTRO_LAB = false;   // see startShow(): intro disabled after the 0.7.1 KOMBI restart
 const ANIM_MS = 33;   // ~30 Hz: intro clock and gauge easing, only while shown
 const COLORS = Object.keys(PALETTE).reduce((m, k) => { m[k] = PALETTE[k].concat([1]); return m; }, {});
 const { gearText } = require('./layout_panels.js');
@@ -177,6 +178,16 @@ class ClusterLayers {
                 this.panelTargetReason = reason || '';
                 this.log.info('panel target ' + target + ': ' + this.panelTargetState +
                     (reason ? ' ' + reason : ''));
+                // 0.7.2 crash guard: the KOMBI display service vanished while our
+                // layers were shown (a KOMBI restart, seen in 0.7.1 with the intro).
+                // Release at once and keep the automatic mode off for this run.
+                if (state === 'unavailable' && (this.panelRef || this.armedUntil)) {
+                    this.kombiFault = new Date().toISOString().slice(11, 19) + ' ' + (reason || 'target unavailable');
+                    this.autoSuppressed = true;
+                    this.log.warn('KOMBI display service lost during custom layout: ' + this.kombiFault);
+                    this.disarm('KOMBI display restarted during the test - released; automatic mode paused until app restart');
+                    this.disarmReason = 'KOMBI display restarted during the test - released; automatic mode paused until app restart';
+                }
                 // An idle event is a prompt to request fresh renderer status,
                 // not proof of restored factory graphics by itself.
                 if (target === this.recoveryTarget && this.recoveryRequestedAt &&
@@ -483,6 +494,7 @@ class ClusterLayers {
             this.autoRun = false; this.autoSuppressed = true;
             this.tracePanel('automatic KOMBI paused until next parking: ' + (this.disarmReason || 'ended'));
         }
+        if (this.kombiFault) { this.autoReason = 'paused: KOMBI restarted during a test (' + this.kombiFault + ')'; return; }
         if (this.autoSuppressed) { this.autoReason = 'paused until next parking'; return; }
         if (now - this.parkedSince < 3000) { this.autoReason = 'parked, starting in ' + Math.ceil((3000 - (now - this.parkedSince)) / 1000) + ' s'; return; }
         if (this.recoveryRequestedAt && (!this.releaseConfirmed || !this.recoveryStatusAt ||
@@ -506,8 +518,11 @@ class ClusterLayers {
      */
     startShow(outlines, accent) {
         const now = Date.now(), o = this.options;
-        const mode = ['start', 'always', 'off'].indexOf(o.intro) >= 0 ? o.intro : 'start';
-        const wantIntro = mode === 'always' || (mode === 'start' && !this.introPlayed);
+        // 0.7.2: the full-screen intro shader made the KOMBI display service
+        // restart on the car (1-2 s after it appeared). It stays OFF until a
+        // version is proven safe on the KOMBI GPU; only intro:'lab' (not in
+        // the settings) can still start it, for bench tests.
+        const wantIntro = INTRO_LAB && o.intro === 'lab' && !this.introPlayed;
         let sweepAt = o.needleSweep === false ? 0 : now + 150;
         if (wantIntro) {
             const r = Intro.RECT;
@@ -725,7 +740,7 @@ class ClusterLayers {
             recoveryState: this.recoveryState, recoveryRequestedAt: this.recoveryRequestedAt,
             recoveryTarget: this.recoveryTarget, releaseConfirmed: this.releaseConfirmed,
             suspended: this.suspended,
-            driveMode: this.driveMode, introPlaying: !!this.introRef,
+            driveMode: this.driveMode, introPlaying: !!this.introRef, kombiFault: this.kombiFault || '',
             autoMode: this.options.kombiAuto === 'parked' ? 'parked' : 'off', autoRun: this.autoRun, autoReason: this.autoReason,
             testGuard: this.testGuard(),
             secondsLeft: this.panelRef ? Math.max(0, Math.ceil((this.armedUntil - Date.now()) / 1000)) : 0,

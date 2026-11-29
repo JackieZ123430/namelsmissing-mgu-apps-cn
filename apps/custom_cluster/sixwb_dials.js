@@ -27,6 +27,11 @@ void main() {
 
 function face(pos, accent, theme, Canvas) {
     const cv = new Canvas(SIZE, SIZE).clear([0,0,0,0]);
+    paintFace(cv, pos, accent, theme);
+    return Buffer.from(cv.d);
+}
+/** 6WB face in texture units (SIZE) on any vector surface (Canvas or Recorder). */
+function paintFace(cv, pos, accent, theme) {
     const c = SIZE/2, r = 123;
     const white = '#edf2f7', dim = '#9ba8b4';
     const bg = theme === 'sport' ? '#180d13' : theme === 'eco' ? '#081824' : '#10161e';
@@ -49,7 +54,6 @@ function face(pos, accent, theme, Canvas) {
         }
     }
     cv.text(pos.unit,c,192,17,dim,{align:'center',literal:true});
-    return Buffer.from(cv.d);
 }
 
 function fraction(pos,data) {
@@ -113,4 +117,4 @@ function recolorDials(cr,needles,accent,accentHex,theme) {
         n.color=accentHex; n.theme=theme;
     });
 }
-module.exports={buildDials,updateDials,recolorDials,POSITIONS,SIZE,DRAW_SIZE,NEEDLE_FS,face};
+module.exports={paintFace,buildDials,updateDials,recolorDials,POSITIONS,SIZE,DRAW_SIZE,NEEDLE_FS,face};

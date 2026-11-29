@@ -3,8 +3,12 @@
  * Centre-screen main page (0.7.1): a to-scale live miniature of the KOMBI
  * (selected layout, live values, colour, map window, intro/sweep state) and
  * status cards beside it. Centre screen only: nothing here reaches the
- * cluster. Faces are resampled once per layout/colour and cached; per frame
- * only the readouts and bands are redrawn (the page refreshes at 2 Hz).
+ * cluster.
+ *
+ * 0.7.2: drawn ONLY with vector calls (rect, arc, line, text). On the car the
+ * page surface is the HMI Recorder, which has no pixel blit for plain images
+ * ("Recorder.blit: not a layer" in 0.7.1). Faces are the same artwork as in
+ * the KOMBI, painted through a scale/offset proxy; recording costs < 1 ms.
  */
 const L = require('./layout_panels.js');
 const D = require('./sixwb_dials.js');
@@ -17,40 +21,9 @@ const NAMES = { stock: 'BMW original', sixwb: 'BMW 6WB', oem: 'G21 OEM-style', g
     sport: 'M Sport', classic: 'Classic', minimal: 'Minimal digital' };
 const GREEN = '#2fd27a', MAGENTA = '#ff4fc3';
 
-/** Area-averaged, alpha-correct downscale of RGBA pixels into a new Canvas. */
-function resample(Canvas, src, sw, sh, dw, dh) {
-    dw = Math.max(1, Math.round(dw)); dh = Math.max(1, Math.round(dh));
-    const out = new Canvas(dw, dh), d = out.d, fx = sw / dw, fy = sh / dh;
-    for (let y = 0; y < dh; y++) {
-        const y0 = Math.floor(y * fy), y1 = Math.max(y0 + 1, Math.floor((y + 1) * fy));
-        for (let x = 0; x < dw; x++) {
-            const x0 = Math.floor(x * fx), x1 = Math.max(x0 + 1, Math.floor((x + 1) * fx));
-            let r = 0, g = 0, b = 0, a = 0, n = 0;
-            for (let sy = y0; sy < y1 && sy < sh; sy++) for (let sx = x0; sx < x1 && sx < sw; sx++) {
-                const i = (sy * sw + sx) * 4, al = src[i + 3];
-                r += src[i] * al; g += src[i + 1] * al; b += src[i + 2] * al; a += al; n++;
-            }
-            const o = (y * dw + x) * 4;
-            if (a > 0) { d[o] = r / a; d[o + 1] = g / a; d[o + 2] = b / a; d[o + 3] = a / n; }
-        }
-    }
-    return out;
-}
-
-let faceCache = null;
-function cachedFaces(Canvas, layout, accentHex, theme) {
-    const key = layout + '|' + accentHex + '|' + theme;
-    if (faceCache && faceCache.key === key && faceCache.Canvas === Canvas) return faceCache.faces;
-    let faces;
-    if (layout === 'sixwb') faces = D.POSITIONS.map(pos => resample(Canvas, D.face(pos, accentHex, theme, Canvas),
-        D.SIZE, D.SIZE, D.DRAW_SIZE * S, D.DRAW_SIZE * S));
-    else faces = L.SIDES.map(side => resample(Canvas, L.face(layout, side, accentHex, Canvas).d, L.SIZE, L.SIZE, L.DRAW * S, L.DRAW * S));
-    faceCache = { key, Canvas, faces };
-    return faces;
-}
 const kx = (x) => MINI.x + x * S, ky = (y) => MINI.y + y * S;
 
-function drawMiniature(cv, t, m, Canvas) {
+function drawMiniature(cv, t, m) {
     const { st, layout, accentHex } = m;
     cv.roundRect(MINI.x - 6, MINI.y - 6, MINI.w + 12, MINI.h + 12, 22, '#1a2029');
     cv.roundRect(MINI.x, MINI.y, MINI.w, MINI.h, 18, '#000000');
@@ -79,11 +52,10 @@ function drawMiniature(cv, t, m, Canvas) {
         cv.text('layout and needle sweep follow', kx(960), ky(300) + 28, 16, '#f0b9dc', { align: 'center', literal: true });
         return;
     }
-    const faces = cachedFaces(Canvas, layout, accentHex, m.sixwbTheme);
     if (layout === 'sixwb') {
-        D.POSITIONS.forEach((pos, i) => {
+        D.POSITIONS.forEach((pos) => {
             const x = kx(pos.x), y = ky(pos.y), size = D.DRAW_SIZE * S, cx = x + size / 2, cy = y + size / 2;
-            cv.blit(faces[i], x, y);
+            D.paintFace(L.scaled(cv, size / D.SIZE, x, y), pos, accentHex, m.sixwbTheme);
             const v = m.data[pos.key], f = typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v / pos.max)) : 0;
             const a = (-145 + 290 * f) * Math.PI / 180, r = size * 0.42;
             cv.line(cx, cy, cx + Math.sin(a) * r, cy - Math.cos(a) * r, 3, accentHex);
@@ -91,14 +63,14 @@ function drawMiniature(cv, t, m, Canvas) {
         });
         return;
     }
-    L.SIDES.forEach((side, i) => {
+    const b = { dx: 90, dy: 118, w: 204, h: 122 };
+    L.SIDES.forEach((side) => {
         const x = kx(side.x), y = ky(side.y), size = L.DRAW * S;
-        cv.blit(faces[i], x, y);
+        L.paintFace(L.scaled(cv, size / L.U, x, y), layout, side, accentHex);
         const v = m.data[side.key];
         if (typeof v === 'number' && Number.isFinite(v))
             L.drawProgress(cv, layout, side, L.fraction(layout, side, v), x, y, size / L.U, accentHex);
-        const r = L.readout(side, m.data, accentHex, Canvas), b = { dx: 90, dy: 118, w: 204, h: 122 };
-        cv.blit(resample(Canvas, r.d, L.READ_W, L.READ_H, b.w * S, b.h * S), x + b.dx * S, y + b.dy * S);
+        L.paintReadout(L.scaled(cv, b.w * S / 160, x + b.dx * S, y + b.dy * S), side, m.data, accentHex);
     });
 }
 
@@ -121,13 +93,13 @@ function row(cv, t, x, y, label, value, color) {
  * m = { st (ClusterLayers.status()), layout, accentHex, data {speed,rpm,stage,gear,oil,coolant},
  *       waze, driveMode, intro, testNotice, sixwbTheme }
  */
-function renderMainPage(cv, t, G, m, Canvas) {
+function renderMainPage(cv, t, G, m) {
     const st = m.st;
     G.frame(cv, t, ['Custom Cluster'], 0, [{ text: st.ready ? 'RENDERER READY' : 'RENDERER OFFLINE' }]);
     const intro = st.introPlaying, inKombi = st.panelActive;
     m.centreLabel = intro ? 'Start-up intro playing' : 'Waze / BMW map / Lyrics';
     m.wazeLine = m.waze || '';
-    drawMiniature(cv, t, m, Canvas);
+    drawMiniature(cv, t, m);
     cv.text((NAMES[m.layout] || m.layout || 'Unknown').toUpperCase(), MINI.x + 22, MINI.y + 30, 17, '#c9d4de', { font: 'bold', spacing: 1.3, literal: true });
     pill(cv, MINI.x + MINI.w - 14, MINI.y + 10, intro ? 'INTRO' : inKombi ? 'IN KOMBI' : 'PREVIEW',
         intro ? MAGENTA : inKombi ? GREEN : '#8a95a6');
@@ -146,7 +118,8 @@ function renderMainPage(cv, t, G, m, Canvas) {
     // Card 2: what the KOMBI is doing.
     card(cv, t, X, 214, W, 108, 'KOMBI STATUS');
     let line = m.testNotice, color = t.text;
-    if (intro) { line = 'Start-up intro, then layout'; color = MAGENTA; }
+    if (st.kombiFault && !inKombi) { line = 'KOMBI restarted during a test'; color = t.warn; }
+    else if (intro) { line = 'Start-up intro, then layout'; color = MAGENTA; }
     else if (inKombi && st.autoRun) { line = 'Shown automatically while parked'; color = GREEN; }
     else if (inKombi) { line = 'Test active · ' + st.secondsLeft + ' s left'; color = GREEN; }
     else if (st.autoMode === 'parked') line = 'Automatic: ' + String(st.autoReason || 'waiting for P');
@@ -154,7 +127,8 @@ function renderMainPage(cv, t, G, m, Canvas) {
     if (inKombi && !st.autoRun && !intro) {
         cv.roundRect(X + 18, 286, W - 36, 8, 4, '#1b222c');
         cv.roundRect(X + 18, 286, Math.max(8, (W - 36) * Math.min(1, st.secondsLeft * 1000 / PANEL_TEST_MS)), 8, 4, GREEN);
-    } else cv.text('Last: ' + String(st.disarmReason || '-').slice(0, 50), X + 18, 302, 15, t.dim);
+    } else if (st.kombiFault && !inKombi) cv.text('Auto mode paused until app restart · ' + String(st.kombiFault).slice(0, 8), X + 18, 302, 15, t.warn);
+    else cv.text('Last: ' + String(st.disarmReason || '-').slice(0, 50), X + 18, 302, 15, t.dim);
 
     // Card 3: look & behaviour.
     card(cv, t, X, 334, W, 124, 'INSTRUMENTS');
@@ -169,4 +143,4 @@ function renderMainPage(cv, t, G, m, Canvas) {
     cv.text('Parked only (P, stopped, fresh data). BMW indicators stay visible.', X + W, 490, 16, t.warn, { align: 'right' });
     return cv;
 }
-module.exports = { renderMainPage, resample, MINI, NAMES };
+module.exports = { renderMainPage, MINI, NAMES };

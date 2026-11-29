@@ -2,7 +2,7 @@
   "id": "custom_cluster",
   "title": "Custom Cluster",
   "description": "KOMBI layouts while parked: start-up intro, needle sweep, smooth gauges, driving-mode colours, diagnostics.",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "vendor": "custom",
   "loggingId": "OAQ7",
   "iconGlyph": "CC",
@@ -156,26 +156,6 @@
       "label": "Cover original dials during KOMBI test",
       "type": "bool",
       "default": true
-    },
-    {
-      "key": "intro",
-      "label": "Start-up intro on KOMBI",
-      "type": "choice",
-      "default": "start",
-      "options": [
-        [
-          "start",
-          "Once per car start"
-        ],
-        [
-          "always",
-          "Every time the layout appears"
-        ],
-        [
-          "off",
-          "Off"
-        ]
-      ]
     },
     {
       "key": "needleSweep",
