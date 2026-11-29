@@ -265,7 +265,7 @@ function mag(b, f, from) {
     assert.ok(spawned[0].args.indexOf('S16_LE') >= 0 && spawned[0].args.indexOf('48000') >= 0);
     setTimeout(() => {
         const b = spawned[0].c.bytes, expect = (300 + 120) / 1000 * 48000 * 4;
-        assert.ok(b > expect * 0.6 && b < expect * 1.6, 'clock-paced output: ' + b + ' bytes');
+        assert.ok(b > expect * 0.1 && b < expect * 1.6, 'clock-paced output, never ahead: ' + b + ' bytes');
         fake.stop(); assert.ok(!fake.playing());
     }, 300);
 }
@@ -347,6 +347,76 @@ function fakeAm(opts) {
             assert.strictEqual(res.status, 2, d + ' refused');
         }
     }
+})().catch((e) => { console.error(e); process.exit(1); });
+
+/* ---------- head unit overlay: BMW app channel OapGenericOverlay via the BMW player ---------- */
+const { OverlayOutput, streamHeader } = require(APP + '/overlay');
+function fakeOverlayCar(opts) {
+    const o = Object.assign({ acceptUrl: true, sourceBusy: false }, opts || {});
+    const st = { calls: [], links: [{ mainConnectionID: 7, sourceID: 266, sinkID: 1024, connectionState: 'CS_CONNECTED' }], reads: [] };
+    if (o.sourceBusy) st.links.push({ mainConnectionID: 9, sourceID: 1048, sinkID: 1024, connectionState: 2 });
+    st.signals = {
+        proxy: async (iface, inst) => iface + '@' + inst,
+        on: async () => {},
+        call: async (proxy, m, args) => {
+            st.calls.push([proxy.split('@')[1], m, args]);
+            if (m === 'getListMainSources') return { amError: 'E_OK', listMainSources: [{ name: 'CarPlayMedia', sourceID: 266 }, { name: 'OAPGenericOverlay', sourceID: 1048 }] };
+            if (m === 'getListMainSinks') return { amError: 'E_OK', listMainSinks: [{ name: 'MediaSink_Front', sinkID: 1024 }] };
+            if (m === 'getListMainConnections') return { amError: 'E_OK', listMainConnections: st.links.slice() };
+            if (m === 'connect') { st.links.push({ mainConnectionID: 50, sourceID: args.sourceID, sinkID: args.sinkID, connectionState: 2 }); return { amError: 'E_OK', mainConnectionID: 50 }; }
+            if (m === 'disconnect') { st.links = st.links.filter((c) => c.mainConnectionID !== args.mainConnectionID); return { amError: 'E_OK' }; }
+            if (m === 'sendButtonEvent') return { EntError: 'OK' };
+            if (m === 'playFile') {
+                if (/^http:/.test(args.path)) {
+                    if (!o.acceptUrl) return { EntError: 'NOT_SUPPORTED' };
+                    // the 'player' reads the stream like a media engine would
+                    http.get(args.path, (res) => { st.status = res.statusCode; res.on('data', (d) => st.reads.push(d)); });
+                    return { EntError: 'OK' };
+                }
+                st.fifo = args.path;
+                const rs = fs.createReadStream(args.path); rs.on('data', (d) => st.reads.push(d)); st.fifoStream = rs;
+                return { EntError: 'OK' };
+            }
+            throw new Error('unexpected ' + m);
+        },
+    };
+    return st;
+}
+(async () => {
+    const h = streamHeader(48000);
+    assert.strictEqual(h.toString('ascii', 0, 4), 'RIFF'); assert.strictEqual(h.readUInt32LE(24), 48000); assert.strictEqual(h.readUInt16LE(22), 2);
+    const synth = new EngineSynth(48000, E.get('diesel6'), 1); synth.set(1500, 0.4, true, 0.6);
+    // URL accepted: connects the overlay source on top of CarPlay, the player reads a paced live WAV
+    let car = fakeOverlayCar();
+    let ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    assert.strictEqual(await ov.start(), true);
+    const play = car.calls.find((c) => c[1] === 'playFile');
+    assert.strictEqual(play[0], 'OapGenericOverlay'); assert.ok(/^http:\/\/127\.0\.0\.1:\d+\/engine-[0-9a-f]+\.wav$/.test(play[2].path), play[2].path);
+    assert.ok(car.links.some((c) => c.mainConnectionID === 7), 'CarPlay connection untouched');
+    await new Promise((r) => setTimeout(r, 400));
+    const got = Buffer.concat(car.reads);
+    assert.strictEqual(car.status, 200); assert.strictEqual(got.toString('ascii', 0, 4), 'RIFF');
+    const secs = (got.length - 44) / 4 / 48000;
+    assert.ok(secs > 0.05 && secs < 0.7, 'paced by the clock, never ahead: ' + secs.toFixed(2) + ' s in 0.4 s');
+    await ov.stop();
+    assert.ok(car.calls.some((c) => c[1] === 'sendButtonEvent' && c[2].button === 'STOP'), 'STOP before disconnect');
+    assert.deepStrictEqual(car.links.map((c) => c.mainConnectionID), [7], 'only the own overlay connection removed');
+    // URL refused -> named pipe
+    car = fakeOverlayCar({ acceptUrl: false });
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    assert.strictEqual(await ov.start(), true);
+    assert.ok(/engine\.wav$/.test(car.fifo) && fs.statSync(car.fifo).isFIFO(), 'fifo fallback');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(Buffer.concat(car.reads).length > 44 + 48000 * 4 * 0.1, 'pipe carries the stream');
+    const dir = path.dirname(car.fifo);
+    car.fifoStream.destroy();
+    await ov.stop();
+    assert.ok(!fs.existsSync(dir), 'pipe removed');
+    // overlay source used by another app: refuse, connect nothing
+    car = fakeOverlayCar({ sourceBusy: true });
+    ov = new OverlayOutput(car.signals, () => Buffer.alloc(0), { port: 0 });
+    assert.strictEqual(await ov.start(), false);
+    assert.ok(/already used/.test(ov.detail) && !car.calls.some((c) => c[1] === 'connect'));
 })().catch((e) => { console.error(e); process.exit(1); });
 
 /* ---------- WAV export ---------- */

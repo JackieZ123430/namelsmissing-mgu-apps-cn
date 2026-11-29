@@ -1,4 +1,4 @@
-# Active Sound 0.4.1 — MGU / iDrive 7
+# Active Sound 0.5.0 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,17 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.5.0: Headunit-Overlay über BMWs App-Audiokanal (Test)
+
+Befund im G21 (Head unit test + MGU-Bridge, 29.11.2026):
+- Verfügbar sind 32 von 60 AudioManager-Quellen. Die Frontlautsprecher hält **CarPlayMedia**, solange CarPlay verbunden ist. **CarLifeMedia** ist vorhanden, aber nicht verfügbar; ActiveSoundMedia/GameStationMedia gibt es nicht. Die übrigen verfügbaren Quellen sind Telefon, Klingeln, eCall, Navigation, Sprache, CarPlay-Hinweise und Touch-Feedback – für einen Dauerton tabu.
+- Ebenfalls verfügbar: **OAPGenericMedia (1046), OAPGenericInterrupt (1047), OAPGenericOverlay (1048)** – die Audiokanäle für Store-Apps. Laut `/etc/mediaconfig/mediaapp_config_hu.xml` hängt `OapGenericOverlay` an *MediaEngine4* mit Verbindungsformat `CF_TS_MEDIA_OVERLAY`, also an BMWs Medien-Engine und nicht an einem rohen SmartX-Endpunkt; gedacht als Ton über der laufenden Quelle.
+- Einziger Eingang ist der BMW-Player `de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer` (Instanz `OapGenericOverlay`): `playFile`, Playlisten, Tasten, Position, Geschwindigkeit – keine Methode für rohes PCM (Schnittstelle in `/usr/lib/oap-mainapp/src-gen/…MediaPlayer.json`).
+
+Daher **Sound output → „Head unit overlay (test)“** (`overlay.js`): Die App stellt den Live-Motorsound als endlosen WAV-Stream (48 kHz, Stereo, an der Uhr getaktet, 80 ms Vorlauf) auf `http://127.0.0.1:18886/engine-<token>.wav` bereit, verbindet `OAPGenericOverlay` mit `MediaSink_Front` (CarPlay bleibt verbunden) und gibt dem Player die Adresse per `playFile`. Lehnt der Player eine URL ab, folgt eine Named Pipe in `/tmp`. Abbruch, wenn die Overlay-Quelle schon belegt ist; beim Stoppen STOP an den Player und nur die eigene Verbindung trennen. Die Sound-Seite zeigt, wie viele Sekunden der Player gelesen hat und seine Abspielposition.
+
+Offen am Auto: Nimmt der Player einen Stream an (URL oder Pipe)? Kommt der Ton über CarPlay-Musik hinweg hörbar? Wie groß ist die Verzögerung (die Medien-Engine puffert)? Wird die Musik abgesenkt?
 
 ## 0.4.1: Headunit-Diagnose lesbar
 

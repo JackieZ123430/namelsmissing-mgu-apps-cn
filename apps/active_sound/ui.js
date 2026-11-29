@@ -179,12 +179,13 @@ function makeUi(G) {
     }
     function drawSetup(cv, t, vm, a) {
         card(cv, EDGE, TOP, W - 2 * EDGE, FOOT_Y + FOOT_H - TOP);
-        const c = vm.cfg, OUT = { phone: 'Phone', car: 'Head unit', both: 'Phone + head unit' };
+        const c = vm.cfg, OUT = { phone: 'Phone', overlay: 'Head unit overlay (test)', car: 'Head unit (PCM)', both: 'Phone + head unit' };
         const R = (i) => TOP + 46 + i * 58;
         setRow(cv, t, R(0), 'Character', c.character === 'detailed' ? 'Detailed' : 'Subtle (factory ASD)',
             c.character === 'detailed' ? 'Full exhaust sound with crackle and rasp' : 'Low engine orders only, underneath, grows with load', 'Change', a.nextCharacter, 'S_CHAR');
         setRow(cv, t, R(1), 'Sound output', OUT[vm.output || c.output] || c.output,
-            vm.huAvailable ? 'Head unit via ' + vm.huBackend + ' (only while no music plays there)' : 'Head unit needs the tool Active Sound PCM Output', 'Change', a.nextOutput, 'S_OUT');
+            (vm.output || c.output) === 'overlay' ? 'BMW app channel OapGenericOverlay, on top of CarPlay - experimental' :
+            vm.huAvailable ? 'Head unit via ' + vm.huBackend + ' (only while no music plays there)' : 'Phone, or head unit overlay (test)', 'Change', a.nextOutput, 'S_OUT');
         setRow(cv, t, R(2), 'Real redline', c.realRedline + ' rpm', 'Your engine\'s top rpm. 318d / diesel: 5000', 'Change', a.nextRedline, 'S_RED');
         setRow(cv, t, R(3), 'Max torque', c.maxTorque + ' Nm', 'Full load at this torque. 318d: 400 Nm', 'Change', a.nextTorque, 'S_TQ');
         setRow(cv, t, R(4), 'Demo drive WAV', vm.exporting ? 'Rendering...' : vm.exportText ? 'Saved' : '30 s, ' + vm.profile.short,
