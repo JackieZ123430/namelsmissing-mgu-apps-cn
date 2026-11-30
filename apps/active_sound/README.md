@@ -1,4 +1,4 @@
-# Active Sound 0.5.0 — MGU / iDrive 7
+# Active Sound 0.5.2 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -37,7 +37,11 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
 
-## 0.5.0: Headunit-Overlay über BMWs App-Audiokanal (Test)
+## 0.5.2: Wiedergabenachweis und lokale Eingänge (Test)
+
+Beim Fahrzeugtest mit 0.5.1 rief der BMW-Player die HTTP-URL nicht ab. 0.5.2 versucht zuerst eine Named Pipe, dann lokale WAV-Testdateien (Pfad, Datei-URI und App-Datenordner), danach HTTP-Streams. Eine akzeptierte `playFile`-Antwort allein gilt nicht als Wiedergabenachweis: Der Player muss Daten abrufen oder seine Abspielzeit muss fortschreiten. Eine abspielbare sechs Sekunden lange Testdatei ist kein Nachweis für Live-Motorsound. Die Versuche werden in `active-sound-overlay-report.json` protokolliert. Die Einstellungen werden Node-8-kompatibel atomar gespeichert. Die tatsächliche hörbare Overlay-Ausgabe auf der MGU ist weiterhin nicht bestätigt.
+
+## 0.5.0: Headunit-Overlay über BMWs App-Audiokanal (historischer Stand)
 
 Befund im G21 (Head unit test + MGU-Bridge, 29.11.2026):
 - Verfügbar sind 32 von 60 AudioManager-Quellen. Die Frontlautsprecher hält **CarPlayMedia**, solange CarPlay verbunden ist. **CarLifeMedia** ist vorhanden, aber nicht verfügbar; ActiveSoundMedia/GameStationMedia gibt es nicht. Die übrigen verfügbaren Quellen sind Telefon, Klingeln, eCall, Navigation, Sprache, CarPlay-Hinweise und Touch-Feedback – für einen Dauerton tabu.
@@ -85,7 +89,7 @@ Bis 0.3.0 bestanden Leerlauf und Teillast fast nur aus dem tiefen Zündgrundton 
 ## Wo der Ton herauskommt
 
 1. **Handy (Standard)**: mischt mit laufender Musik (ab 0.4.0). Seite *Phone*, QR-Code scannen (Handy im Auto-WLAN), auf dem Handy **TAP TO START SOUND**. Das Handy rechnet denselben Synthesizer (AudioWorklet) und spielt ihn ab; mit CarPlay- oder Bluetooth-Audio kommt er aus den Fahrzeuglautsprechern. Das Auto schickt nur Drehzahl und Last (~16×/s); ohne Daten für 1,5 s blendet das Handy aus. Braucht das Root-Tool **Active Sound Phone Port** (`mgu-sound-net` 0.1.0, öffnet TCP 18885 auf `wlan_bridge`, nur solange die App lauscht; eigener nft-Tag).
-2. **Headunit**: live PCM über den Equalizer-DSP (falls installiert) an `aplay` oder `ffmpeg` (ALSA-Standardgerät), wie die Equalizer-Testmusik. Auf der bisher untersuchten MGU fehlen beide Programme → Status „Unavailable“. BMW-Audio-Routing und SmartX werden nicht angefasst.
+2. **Headunit (experimentell)**: freie BMW-Medienquelle über `mgu-sound-pcm` und SmartX oder BMW-App-Audiokanal `OapGenericOverlay` (Test). Der PCM-Weg benötigt eine geeignete freie Quelle und darf laufende Musik nicht verdrängen. Der Overlay-Weg prüft Live-Eingänge und lokale Testdateien wie oben beschrieben. Eine hörbare Live-Ausgabe ist noch nicht im Fahrzeug bestätigt.
 3. **WAV-Export** (Setup → Export): 30-s-Demofahrt durch das Fahrzeugmodell (Leerlauf, Gasstoß, Volllast durch die Gänge, Schub, Teillast, Kickdown, Bremsen) mit den Einstellungen des Motors als `active-sound-<motor>.wav` (~5 MB) im App-Datenordner, z. B. per Phone Terminal/SFTP auf USB-Stick.
 
 Bedienung: Seite *Sound* (Drehzahlmesser des virtuellen Motors, Status), *Engines* (Antippen wählt), *Tune*, *Phone*, *Setup*. iDrive-Liste: Sound an/aus, nächster/vorheriger Motor, Lautstärke, Export, Tuning zurücksetzen.
