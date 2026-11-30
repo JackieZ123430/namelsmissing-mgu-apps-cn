@@ -183,3 +183,7 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the license files,
 source headers and notices included with each app and dependency.
 
 Project: https://github.com/NamelsMissing/mgu-apps
+
+### Remote Start Diagnostics (experimental)
+
+[Remote Start Diagnostics 0.1.0](apps/remote_start_diagnostics/README.md) reads RES availability, setup and engine status. No engine control; vehicle compatibility is not established.

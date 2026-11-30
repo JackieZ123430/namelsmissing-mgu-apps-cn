@@ -1,0 +1,43 @@
+{
+  "id": "remote_start_diagnostics",
+  "title": "Remote Start Diagnostics",
+  "description": "Experimental read-only RES compatibility and engine status diagnostics. No engine control.",
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "ORES",
+  "iconGlyph": "RES",
+  "signals": {
+    "de.bmw.infotainment.climate.climatemaster.ClimateMaster": {
+      "_optional": "RES availability and setting",
+      "parkingFunctionsRES": "rs",
+      "statusAvailableParkingFunctionsRES": "rs"
+    },
+    "de.bmw.infotainment.climate.Climate2": {
+      "_optional": "Legacy RES setup",
+      "statusAirConditionParkFunctions": "rs"
+    },
+    "de.bmw.infotainment.vehicle.CDS": {
+      "_optional": "Engine status",
+      "statusEngineStatus": "rs",
+      "statusEngineSpeed2": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Remote Start Diagnostics",
+      "buttons": [
+        [
+          "BTN_REFRESH",
+          "Refresh"
+        ],
+        [
+          "BTN_EXPORT",
+          "Export JSON"
+        ]
+      ]
+    }
+  ],
+  "settings": []
+}

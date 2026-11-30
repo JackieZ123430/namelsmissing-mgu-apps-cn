@@ -172,7 +172,9 @@
       "title": "GameStation PCM Output",
       "version": "0.2.0",
       "path": "native/gamestation-audio",
-      "mguHmi": ["ID7"],
+      "mguHmi": [
+        "ID7"
+      ],
       "uninstallable": true
     },
     {
@@ -181,7 +183,9 @@
       "title": "GameStation Retro Cores",
       "version": "0.3.0",
       "path": "native/gamestation-retro",
-      "mguHmi": ["ID7"],
+      "mguHmi": [
+        "ID7"
+      ],
       "uninstallable": true
     },
     {
@@ -190,7 +194,9 @@
       "title": "GIF Home Network Bridge",
       "version": "0.1.0",
       "path": "native/gif-net",
-      "mguHmi": ["ID7"],
+      "mguHmi": [
+        "ID7"
+      ],
       "uninstallable": true
     },
     {
@@ -202,7 +208,9 @@
       "mguHmi": [
         "ID7"
       ],
-      "requires": {"mgu-gif-net": "0.1.0"},
+      "requires": {
+        "mgu-gif-net": "0.1.0"
+      },
       "build": {
         "python": "tools/build_gif_home.py",
         "args": [
@@ -361,7 +369,9 @@
       "title": "Active Sound PCM Output",
       "version": "0.1.0",
       "path": "native/sound-pcm",
-      "mguHmi": ["ID7"],
+      "mguHmi": [
+        "ID7"
+      ],
       "uninstallable": true
     },
     {
@@ -431,6 +441,24 @@
         "mgu-inputgate": "1.0.0",
         "mgu-equalizer-dsp": "0.2.3"
       },
+      "build": {
+        "python": "tools/build_store_app.py",
+        "args": [
+          "{id}"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz"
+      }
+    },
+    {
+      "id": "remote_start_diagnostics",
+      "kind": "app",
+      "title": "Remote Start Diagnostics (experimental)",
+      "version": "0.1.0",
+      "path": "apps/remote_start_diagnostics",
+      "mguHmi": [
+        "ID7"
+      ],
       "build": {
         "python": "tools/build_store_app.py",
         "args": [

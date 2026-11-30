@@ -1,0 +1,18 @@
+'use strict';
+const assert=require('assert');
+const M=require('./model');
+assert.strictEqual(M.availability([]),"RES not advertised");
+assert.strictEqual(M.availability([{"availabilityParkingFctRES":2}]),"RES advertised");
+assert.strictEqual(M.availability([{"availabilityParkingFctRES":"REMOTE_ENGINGE_START"}]),"RES advertised");
+assert.strictEqual(M.availability([{"availabilityParkingFctRES":255}]),"Unknown value");
+assert.strictEqual(M.availability({}),"Unknown format");
+assert.strictEqual(M.setup({"statusSetupRemoteStart":2}),"On");
+assert.strictEqual(M.setup({"statusSetupRemoteStart":3}),"Unknown (unfilled)");
+assert.strictEqual(M.setup(null),"Unknown value");
+assert.strictEqual(M.engine({"statusEngineRunDrive":2}),"Running");
+assert.strictEqual(M.engine({"statusEngineRunDrive":3}),"Invalid");
+assert.strictEqual(M.master(false),"False");
+assert.strictEqual(M.master(0),"Unknown value");
+assert.strictEqual(M.rpm({"actualValueRPMEngineCrankshaft":65535}),"Unknown value");
+assert.strictEqual(M.rpm({"actualValueRPMEngineCrankshaft":0}),"0 raw");
+console.log('14 decoder checks passed');
