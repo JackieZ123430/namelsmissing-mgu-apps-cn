@@ -1,7 +1,7 @@
 {
   "id": "custom_cluster",
   "title": "Custom Cluster",
-  "description": "KOMBI layouts while parked: start-up intro, needle sweep, smooth gauges, driving-mode colours, diagnostics.",
+  "description": "Experimental KOMBI layouts while parked: needle sweep, smooth gauges, driving-mode colours, live preview, diagnostics and crash guard. Start-up intro disabled.",
   "version": "0.7.2",
   "vendor": "custom",
   "loggingId": "OAQ7",
