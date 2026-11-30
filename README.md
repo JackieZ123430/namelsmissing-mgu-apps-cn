@@ -67,7 +67,7 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
 | [**GIF Home**](apps/gif_home/README.md) | **0.4.0** | Stable | Animated iDrive home widget with a local GIF library, phone management, groups and playlists. |
-| [**Custom Cluster**](apps/custom_cluster/README.md) | **0.6.11** | Experimental | Alternative instrument-cluster layouts, navigation-related controls and diagnostics. KOMBI overlay tests are guarded by parked / selected-layout conditions; background startup does not activate an overlay by itself. |
+| [**Custom Cluster**](apps/custom_cluster/README.md) | **0.7.2** | Experimental | Alternative instrument-cluster layouts with live centre-screen preview, needle sweep, smooth gauges, drive-mode colours and diagnostics. KOMBI tests remain guarded by parked conditions. The start-up intro is disabled after a reported KOMBI restart; the new crash guard releases owned layers and pauses automatic mode if the display becomes unavailable. Vehicle validation of the fix is pending. |
 | [**Cluster Lyrics**](apps/cluster_lyrics/README.md) | **0.1.5** | Stable | Spotify lyrics on the iDrive screen, optionally in the cluster map region, including an overlay mode with Waze visible. The app supports background startup; display and lyric availability depend on Spotify data and network access. |
 
 ### Entertainment (parked only)
@@ -89,7 +89,7 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
-| [**Light Show**](apps/light_show/README.md) | **0.4.9** | Stable | Scans supported BDC, headlamp and rear-light controllers; filters and tests individual outputs before allowing them in lighting effects. Includes 3D car view, phone remote, STOP and recovery reporting. Requires parked/P checks. |
+| [**Light Show**](apps/light_show/README.md) | **0.4.9** | Stable | Scans supported BDC, headlamp and rear-light controllers; filters and tests individual outputs before allowing them in lighting effects. Includes 3D car view, phone remote, STOP and recovery reporting; 0.4.9 retries temporarily refused TASU transport requests. Requires parked/P checks. |
 | [**Light Flasher**](apps/light_flasher/README.md) | **0.1.26** | Stable | Configurable headlamp strobe sequences with a button or short high-beam stalk pulse, recovery and background observation. |
 
 Use lighting effects only while safely parked in P on private ground, with nobody in front of the car. **Light Flasher 0.1.26 does not enforce P or zero speed**, so this is a user safety requirement, not a claim that the software blocks operation while moving. These features send diagnostic commands; acknowledgements do not guarantee physical lamp restoration. See each safety and recovery guide.
@@ -98,15 +98,16 @@ Use lighting effects only while safely parked in P on private ground, with nobod
 
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
+| [**Remote Start Diagnostics**](apps/remote_start_diagnostics/README.md) | **0.1.0** | Experimental / read-only | Reads remote engine start (RES) availability, setup and engine status; exports local diagnostic JSON. No engine start/stop commands or coding. Vehicle compatibility is not established. |
 | [**Phone Terminal**](apps/mgu_phone_terminal/README.md) | **0.1.7** | Advanced / privileged | Temporary phone-browser terminal with QR pairing, commands, output and file downloads. Uses root privileges; verify local reachability and access controls on your MGU before relying on it. |
 
 ### Background components installed with apps
 
-The same [store catalog](mgu-repo.json) lists **15 apps** and **10 native helper components**. These tools are dependencies, not additional user-facing MGU apps.
+The same [store catalog](mgu-repo.json) lists **16 apps** and **10 native helper components**. These tools are dependencies, not additional user-facing MGU apps.
 
 | Helper | Version | Used by |
 | --- | --- | --- |
-| `mgu-equalizer-dsp` | **0.2.2** | Equalizer DSP, Video Hub and Audio Diagnostics |
+| `mgu-equalizer-dsp` | **0.2.3** | Equalizer DSP, Video Hub and Audio Diagnostics |
 | `mgu-game-net` | **0.1.0** | GameStation phone controllers |
 | `mgu-gamestation-audio` | **0.2.0** | On-demand GameStation ALSA PCM output |
 | `mgu-gamestation-retro` | **0.3.0** | On-demand GameStation native cartridge and disc cores |
@@ -184,6 +185,3 @@ source headers and notices included with each app and dependency.
 
 Project: https://github.com/NamelsMissing/mgu-apps
 
-### Remote Start Diagnostics (experimental)
-
-[Remote Start Diagnostics 0.1.0](apps/remote_start_diagnostics/README.md) reads RES availability, setup and engine status. No engine control; vehicle compatibility is not established.
