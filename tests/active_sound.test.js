@@ -367,7 +367,7 @@ function fakeOverlayCar(opts) {
         on: async (p, ev, fn) => { if (ev === 'playbackErrorEvent') st.onError = fn; },
         call: async (proxy, m, args) => {
             st.calls.push([proxy.split('@')[1], m, args]);
-            if (m === 'getListMainSources') return { amError: 'E_OK', listMainSources: [{ name: 'CarPlayMedia', sourceID: 266 }, { name: 'OAPGenericOverlay', sourceID: 1048 }] };
+            if (m === 'getListMainSources') return { amError: 'E_OK', listMainSources: [{ name: 'CarPlayMedia', sourceID: 266 }, { name: 'OAPGenericOverlay', sourceID: 1048 }, { name: 'OAPGenericInterrupt', sourceID: 1047 }] };
             if (m === 'getListMainSinks') return { amError: 'E_OK', listMainSinks: [{ name: 'MediaSink_Front', sinkID: 1024 }] };
             if (m === 'getListMainConnections') return { amError: 'E_OK', listMainConnections: st.links.slice() };
             if (m === 'connect') { st.links.push({ mainConnectionID: 50, sourceID: args.sourceID, sinkID: args.sinkID, connectionState: 2 }); return { amError: 'E_OK', mainConnectionID: 50 }; }
@@ -477,6 +477,14 @@ function fakeOverlayCar(opts) {
     await stopping;
     assert.ok(!fs.existsSync(mp3), 'clip removed');
     assert.deepStrictEqual(car.links.map((c) => c.mainConnectionID), [7]);
+    // interrupt channel (0.5.6): same flow on OapGenericInterrupt / OAPGenericInterrupt
+    car = fakeOverlayCar({ clockWhen: (p, st) => /\.mp3$/.test(p) && st.links.length > 1 });
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), instance: 'OapGenericInterrupt', source: 'OAPGenericInterrupt',
+        report: (r) => { report = r; }, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    assert.strictEqual(await ov.start(), true);
+    assert.ok(car.calls.some((c) => c[0] === 'OapGenericInterrupt' && c[1] === 'playFile'), 'player instance');
+    assert.deepStrictEqual(car.calls.filter((c) => c[1] === 'connect').map((c) => c[2].sourceID), [1047]);
+    await ov.stop();
     // finite header announces the length
     assert.strictEqual(streamHeader(48000, 400).readUInt32LE(40), 400);
     // overlay source used by another app: refuse, connect nothing

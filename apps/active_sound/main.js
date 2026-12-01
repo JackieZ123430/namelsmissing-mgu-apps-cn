@@ -27,7 +27,8 @@ const { OverlayOutput } = require('./overlay');
 const { WebServer } = require('./web-server');
 const { makeUi, PAGE, W, H } = require('./ui');
 
-const OUTPUTS = ['phone', 'overlay', 'car', 'both'];
+const OUTPUTS = ['phone', 'overlay', 'interrupt', 'car', 'both'];
+const APP_CHANNELS = ['overlay', 'interrupt'];
 const CHARACTERS = ['subtle', 'detailed'];
 const VOLUME_STEP = 0.05;
 const CONFIG_FILE = 'active-sound.json';
@@ -79,7 +80,7 @@ mgu.run({
         // head-unit output only where a player exists; otherwise the phone is the output, whatever is stored
         let huBackend = null;
         // overlay needs only BMW's player; the PCM route needs the helper tool
-        const output = () => (cfg.output === 'overlay' ? (ctx.signals ? 'overlay' : 'phone') : huBackend || cfg.output === 'phone' ? cfg.output : 'phone');
+        const output = () => (APP_CHANNELS.indexOf(cfg.output) >= 0 ? (ctx.signals ? cfg.output : 'phone') : huBackend || cfg.output === 'phone' ? cfg.output : 'phone');
         const wantsHu = () => output() === 'car' || output() === 'both';
         // demo data (no car answering) only makes a sound when the user asked for demo data
         const demoAudible = () => ctx.settings.get('demo') === 'on';
@@ -94,19 +95,22 @@ mgu.run({
         } });
         player.setCharacter(cfg.character);
         huBackend = player.backend();
-        const overlay = ctx.signals ? new OverlayOutput(ctx.signals, (n) => player.synth.renderS16(n), { log, 
+        // BMW app channels: 'overlay' (on top of the media; muted by the car while CarPlay plays) and 'interrupt'
+        // (announcement channel, test whether it sounds over CarPlay)
+        const appChannel = (name, instance, source) => ctx.signals ? new OverlayOutput(ctx.signals, (n) => player.synth.renderS16(n), { log, instance, source,
             // loud and detailed on purpose: the test must be audible over CarPlay music
             testWav: (rate) => renderDrive(E.get('diesel6'), { seconds: 6, rate, character: 'detailed', volume: 1 }),
-            report: (r) => { try { fs.writeFileSync(path.join(ctx.dataDir, 'active-sound-overlay-report.json'), JSON.stringify(r, null, 1)); } catch (e) { log.warn('overlay report: ' + e.message); } },
+            report: (r) => { r.channel = name; try { fs.writeFileSync(path.join(ctx.dataDir, 'active-sound-' + name + '-report.json'), JSON.stringify(r, null, 1)); } catch (e) { log.warn(name + ' report: ' + e.message); } },
             onState: (s) => {
             if (s.status === 'error') {
-                say('Overlay: ' + s.detail);
+                say((name === 'overlay' ? 'Overlay: ' : 'Interrupt: ') + s.detail);
                 // the player refused every input: do not hammer it every 15 s
                 if (/did not play|not accepted|Test clip/.test(s.detail)) ovRetryAt = Date.now() + 5 * 60000;
             }
-            log.info('overlay ' + s.status + (s.detail ? ': ' + s.detail : ''));
+            log.info(name + ' ' + s.status + (s.detail ? ': ' + s.detail : ''));
             dirty = true;
         } }) : null;
+        const channels = { overlay: appChannel('overlay', 'OapGenericOverlay', 'OAPGenericOverlay'), interrupt: appChannel('interrupt', 'OapGenericInterrupt', 'OAPGenericInterrupt') };
         log.info('Active Sound: head unit player ' + (huBackend ? huBackend.name + ' ' + huBackend.bin : 'not found (aplay/ffmpeg missing)'));
 
         const actions = {
@@ -134,9 +138,10 @@ mgu.run({
             volUp: () => actions.volume(cfg.volume + VOLUME_STEP),
             volDown: () => actions.volume(cfg.volume - VOLUME_STEP),
             nextOutput: () => {
-                const usable = OUTPUTS.filter((o) => o === 'phone' || (o === 'overlay' ? !!ctx.signals : !!huBackend));
-                cfg.output = usable[(usable.indexOf(output()) + 1) % usable.length]; huRetryAt = 0; save();
-                if (cfg.output === 'overlay') say('Head unit overlay (test): plays on top of CarPlay through BMW\'s app channel');
+                const usable = OUTPUTS.filter((o) => o === 'phone' || (APP_CHANNELS.indexOf(o) >= 0 ? !!ctx.signals : !!huBackend));
+                cfg.output = usable[(usable.indexOf(output()) + 1) % usable.length]; huRetryAt = 0; ovRetryAt = 0; save();
+                if (cfg.output === 'overlay') say('Head unit overlay (test): BMW app channel on top of the media - muted while CarPlay plays');
+                if (cfg.output === 'interrupt') say('Head unit interrupt (test): BMW announcement channel - may lower the music');
             },
             nextCharacter: () => actions.character(cfg.character === 'subtle' ? 'detailed' : 'subtle'),
             character: (c) => {
@@ -218,12 +223,16 @@ mgu.run({
             player.set(target.rpm, target.load, on, cfg.volume);
             const now = Date.now();
             // head unit overlay (BMW app channel on top of the media)
-            if (overlay && output() === 'overlay' && on && !d.demo) {
-                ovStopAt = 0;
-                if (!overlay.playing() && now >= ovRetryAt) { ovRetryAt = now + 15000; overlay.start(); }
-            } else if (overlay && overlay.playing()) {
-                if (!ovStopAt) ovStopAt = now + 800;
-                else if (now >= ovStopAt) { ovStopAt = 0; overlay.stop(); }
+            for (const name of APP_CHANNELS) {
+                const ch = channels[name];
+                if (!ch) continue;
+                if (output() === name && on && !d.demo) {
+                    ovStopAt = 0;
+                    if (!ch.playing() && now >= ovRetryAt) { ovRetryAt = now + 15000; ch.start(); }
+                } else if (ch.playing()) {
+                    if (!ovStopAt) ovStopAt = now + 800;
+                    else if (now >= ovStopAt) { ovStopAt = 0; ch.stop(); }
+                }
             }
             if (wantsHu() && on && !d.demo) {
                 huStopAt = 0;
@@ -247,9 +256,9 @@ mgu.run({
             r.push({ name: 'Sound', value: !cfg.on ? 'Off' : sounding() ? 'On - following the engine' : target.demo ? 'On - silent with demo data' : 'On - waiting for the engine',
                 state: !cfg.on ? 'off' : sounding() ? 'ok' : 'warn' });
             const ph = server.phoneConnected();
-            if (output() === 'overlay') {
-                const st = overlay.stats, secs = (st.served / 48000).toFixed(0);
-                r.push({ name: 'Head unit overlay', value: overlay.playing()
+            if (APP_CHANNELS.indexOf(output()) >= 0) {
+                const overlay = channels[output()], st = overlay.stats, secs = (st.served / 48000).toFixed(0);
+                r.push({ name: output() === 'overlay' ? 'Head unit overlay' : 'Head unit interrupt', value: overlay.playing()
                     ? (overlay.detail || 'Running') + ' - player read ' + secs + ' s' + (st.playerTime !== null ? ', player time ' + (st.playerTime / 1000).toFixed(0) + ' s' : '')
                     : overlay.detail || (sounding() ? 'Starting' : 'Waiting for sound on and engine'),
                     state: overlay.status === 'error' ? 'bad' : overlay.playing() && st.served > 0 ? 'ok' : 'warn' });

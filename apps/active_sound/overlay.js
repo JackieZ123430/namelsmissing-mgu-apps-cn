@@ -73,6 +73,8 @@ class OverlayOutput {
         this.modes = o.modes || ['mp3+late', 'wav44+late', 'm4a+late'];
         this.clips = o.clips || null; this.wavCache = {};
         this.dataDir = o.dataDir || null;
+        // BMW app channel: OapGenericOverlay/OAPGenericOverlay (default) or OapGenericInterrupt/OAPGenericInterrupt
+        this.instance = o.instance || INSTANCE; this.source = o.source || SOURCE;
         this.testWav = o.testWav || null; this.report = o.report || (() => {});
         this.execFile = o.execFile || cp.execFile;
         this.token = crypto.randomBytes(8).toString('hex');
@@ -88,7 +90,7 @@ class OverlayOutput {
     async proxies() {
         if (!this.am) this.am = await this.signals.proxy(COMMAND, '1');
         if (!this.player) {
-            const p = await this.signals.proxy(PLAYER, INSTANCE);
+            const p = await this.signals.proxy(PLAYER, this.instance);
             try { await this.signals.on(p, 'playbackErrorEvent', (e) => { if (this.run) this.run.playerError = e || true; }); } catch (_) { /* optional */ }
             try {
                 await this.signals.on(p, 'playerState', (v) => {
@@ -120,11 +122,11 @@ class OverlayOutput {
         await this.proxies();
         const src = await this.list('getListMainSources', 'listMainSources');
         const snk = await this.list('getListMainSinks', 'listMainSinks');
-        const s = src.filter((x) => x.name === SOURCE), k = snk.filter((x) => x.name === SINK);
-        if (s.length !== 1 || !id(s[0].sourceID)) throw new Error(SOURCE + ' not found');
+        const s = src.filter((x) => x.name === this.source), k = snk.filter((x) => x.name === SINK);
+        if (s.length !== 1 || !id(s[0].sourceID)) throw new Error(this.source + ' not found');
         if (k.length !== 1 || !id(k[0].sinkID)) throw new Error(SINK + ' not found');
         const before = await this.list('getListMainConnections', 'listMainConnections');
-        if (before.some((c) => c.sourceID === s[0].sourceID && live(c))) throw new Error(SOURCE + ' is already used by another app');
+        if (before.some((c) => c.sourceID === s[0].sourceID && live(c))) throw new Error(this.source + ' is already used by another app');
         run.ids = { source: s[0].sourceID, sink: k[0].sinkID };
         if (this.run !== run) return;
         // Try the inputs one after the other and keep the first one the player plays for OBSERVE_MS without
@@ -148,7 +150,7 @@ class OverlayOutput {
         const before = await this.list('getListMainConnections', 'listMainConnections');
         const own = before.find((c) => c.sourceID === run.ids.source && c.sinkID === run.ids.sink && live(c));
         if (own) { run.foreign = linkId(own); return; }       // the media app routed it already: never ours to remove
-        this.state('connecting', 'Connecting ' + SOURCE + ' to the front speakers (on top of the media)');
+        this.state('connecting', 'Connecting ' + this.source + ' to the front speakers');
         let reply;
         try { reply = await this.call(this.am, 'connect', { sourceID: run.ids.source, sinkID: run.ids.sink }); }
         catch (_) { this.uncertain = true; throw new Error('Overlay connect unconfirmed'); }

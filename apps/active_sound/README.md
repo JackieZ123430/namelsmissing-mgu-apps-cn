@@ -1,4 +1,4 @@
-# Active Sound 0.5.5 — MGU / iDrive 7
+# Active Sound 0.5.6 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,10 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.5.6: Interrupt-Kanal (Test)
+
+Fahrzeugtest mit 0.5.5: `playFile` und **danach** die eigene Verbindung `OAPGenericOverlay` → `MediaSink_Front` spielt den MP3-Clip hörbar ab (Uhr läuft, `PLAYER_STATE_PLAY`). Das gilt aber nur, solange CarPlay keinen Ton sendet. Läuft CarPlay-Musik, bleibt der Overlay-Kanal stumm, obwohl die Verbindung als `CS_CONNECTED` gemeldet wird. Die Schnittstelle für Apps kann die Klangeigenschaften einer Quelle nicht ändern. 0.5.6 bietet deshalb zusätzlich die Ausgabe **Head unit interrupt (test)**: derselbe Ablauf über die Player-Instanz `OapGenericInterrupt` und die Quelle `OAPGenericInterrupt` (id 1047, BMW-Ansagekanal). Der Bericht landet in `active-sound-interrupt-report.json`.
 
 ## 0.5.5: Verbindung erst nach dem Laden (Test)
 
