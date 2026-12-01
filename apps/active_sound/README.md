@@ -1,4 +1,4 @@
-# Active Sound 0.5.3 — MGU / iDrive 7
+# Active Sound 0.5.4 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,10 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.5.4: Overlay ohne eigene Verbindung (Test)
+
+Fahrzeugtest mit 0.5.3: Der **erste** `playFile` nach der eigenen AudioManager-Verbindung endet immer mit `ITEM_UNPLAYABLE`, egal ob HTTP, Pipe oder WAV. Alle späteren Versuche (WAV 44,1 kHz, MP3, AAC) bleiben trotz PLAY auf `PLAYER_STATE_STOP`. `playerCapabilities` meldet Play/Stop/Sprung als verfügbar. Die Overlay-Quelle (`OapGenericOverlay`, id 1048, MediaEngine4, `CF_TS_MEDIA_OVERLAY`) gehört zur BMW-Media-App (`mediaapp`, Benutzer 4100). 0.5.4 spielt deshalb zuerst MP3 und AAC **ohne** eigene Verbindung, damit die Media-App die Quelle selbst schaltet. Erst danach folgen MP3 und WAV mit eigener Verbindung (`+link`). Der Bericht hält je Versuch die Verbindungen der Overlay-Quelle und des Front-Ausgangs vor und nach dem Abspielen fest.
 
 ## 0.5.3: Formattest auf dem Overlay-Player (Test)
 

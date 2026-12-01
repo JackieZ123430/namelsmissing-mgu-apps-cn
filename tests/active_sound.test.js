@@ -377,7 +377,7 @@ function fakeOverlayCar(opts) {
                 st.playing = args.path;
                 if (o.errorWhen && o.errorWhen(args.path, st.played.length)) { st.playing = null; setTimeout(() => st.onError && st.onError({ error: 'FORMAT', n: st.played.length }), 20); return { EntError: 'OK' }; }
                 if (/^file:/.test(args.path)) return { EntError: 'OK' };
-                if (/engine-test[^/]*\.(wav|mp3|m4a)$/.test(args.path)) { st.fileMode = fs.statSync(args.path).mode & 0o777; return { EntError: 'OK' }; }
+                if (/engine-test[^/]*\.(wav|mp3|m4a)$/.test(args.path)) { st.fileMode = fs.statSync(args.path).mode & 0o777; (st.heads = st.heads || {})[args.path] = fs.readFileSync(args.path).slice(0, 3); return { EntError: 'OK' }; }
                 if (/^http:/.test(args.path)) {
                     if (!o.acceptUrl) return { EntError: 'NOT_SUPPORTED' };
                     if (o.ignoreUrl) return { EntError: 'OK' };     // accepted, never fetched (G21, 0.5.1)
@@ -400,7 +400,7 @@ function fakeOverlayCar(opts) {
     const synth = new EngineSynth(48000, E.get('diesel6'), 1); synth.set(1500, 0.4, true, 0.6);
     // URL accepted: connects the overlay source on top of CarPlay, the player reads a paced live WAV
     let car = fakeOverlayCar();
-    let ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, modes: ['url'], wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    let ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, modes: ['url+link'], wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), true);
     const play = car.calls.find((c) => c[1] === 'playFile');
     assert.strictEqual(play[0], 'OapGenericOverlay'); assert.ok(/^http:\/\/127\.0\.0\.1:\d+\/engine-[0-9a-f]+\.wav$/.test(play[2].path), play[2].path);
@@ -415,7 +415,7 @@ function fakeOverlayCar(opts) {
     assert.deepStrictEqual(car.links.map((c) => c.mainConnectionID), [7], 'only the own overlay connection removed');
     // URL refused -> named pipe
     car = fakeOverlayCar({ acceptUrl: false });
-    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, modes: ['url', 'fifo'], tmp: os.tmpdir(), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, modes: ['url+link', 'fifo'], tmp: os.tmpdir(), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), true);
     assert.ok(/engine\.wav$/.test(car.fifo) && fs.statSync(car.fifo).isFIFO(), 'fifo fallback');
     await new Promise((r) => setTimeout(r, 300));
@@ -427,10 +427,10 @@ function fakeOverlayCar(opts) {
     // player accepts playFile but reports playback errors: sized stream, then pipe, then the test file
     car = fakeOverlayCar({ errorWhen: (p) => !/engine-test[^/]*\.(wav|mp3|m4a)$/.test(p) });
     let report = null;
-    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; }, modes: ['url', 'url-sized', 'fifo', 'file'],
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; }, modes: ['url+link', 'url-sized', 'fifo', 'file'],
         testWav: async () => streamHeader(48000, 4 * 4800), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), true);
-    assert.deepStrictEqual(report.attempts.map((a) => a.mode + ':' + a.result), ['url:playback error', 'url-sized:playback error', 'fifo:playback error', 'file:playing']);
+    assert.deepStrictEqual(report.attempts.map((a) => a.mode + ':' + a.result), ['url+link:playback error', 'url-sized:playback error', 'fifo:playback error', 'file:playing']);
     assert.ok(/FORMAT/.test(report.attempts[0].error), 'error payload recorded');
     assert.ok(/test clip plays/.test(ov.detail), ov.detail);
     const testFile = car.played[3]; assert.ok(fs.existsSync(testFile) && car.fileMode === 0o644, testFile);
@@ -438,7 +438,7 @@ function fakeOverlayCar(opts) {
     assert.ok(!fs.existsSync(testFile), 'test file removed');
     // nothing plays at all -> start fails with a summary of every attempt
     car = fakeOverlayCar({ errorWhen: () => true });
-    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; }, modes: ['url', 'url-sized', 'fifo', 'file'],
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; }, modes: ['url+link', 'url-sized', 'fifo', 'file'],
         testWav: async () => streamHeader(48000, 0), wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), false);
     await new Promise((r) => setTimeout(r, 150));
@@ -446,18 +446,25 @@ function fakeOverlayCar(opts) {
     assert.deepStrictEqual(car.links.map((c) => c.mainConnectionID), [7], 'own link removed after failure');
     // G21 so far: http never fetched, pipe unplayable, WAV silent. 0.5.3 default: rendered WAVs, then the
     // shipped MP3/AAC clips, PLAY pressed when the clock does not start; here only MP3 after PLAY plays
-    car = fakeOverlayCar({ clockWhen: (p, st) => /\.mp3$/.test(p) && st.pressedPlay === p });
+    // 0.5.4 default: MP3/AAC without our own connect first, then with it; here only the WAV after the
+    // connect and PLAY plays
+    car = fakeOverlayCar({ clockWhen: (p, st) => /\.wav$/.test(p) && st.pressedPlay === p && st.links.length > 1 });
     let rates = [];
     ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; },
         testWav: async (rate) => { rates.push(rate); return streamHeader(rate, 4 * 4800); }, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), true);
-    assert.deepStrictEqual(report.attempts.map((a) => a.mode + ':' + a.result.split(' ')[0]), ['wav48:silent', 'wav44:silent', 'mp3:playing']);
-    assert.deepStrictEqual(rates, [48000, 44100]);
+    assert.deepStrictEqual(report.attempts.map((a) => a.mode + ':' + a.result.split(' ')[0]), ['mp3:silent', 'm4a:silent', 'mp3+link:silent', 'wav44+link:playing']);
+    assert.deepStrictEqual(rates, [44100]);
+    const playIdx = car.calls.findIndex((c) => c[1] === 'playFile'), connIdx = car.calls.findIndex((c) => c[1] === 'connect');
+    assert.ok(playIdx >= 0 && connIdx > playIdx, 'first playFile without our own connect');
+    assert.strictEqual(car.calls.filter((c) => c[1] === 'connect').length, 1);
+    assert.strictEqual(report.connection, 50);
+    assert.ok(/1048>1024/.test(report.attempts[3].linksAfter) && !/1048>1024/.test(report.attempts[0].linksAfter), report.attempts[3].linksAfter);
     assert.ok(report.attempts.every((a) => a.kicked), 'PLAY pressed when the clock stood still');
-    assert.ok(/engine-test\.mp3$/.test(car.played[2]) && fs.readFileSync(car.played[2]).slice(0, 3).toString('latin1') === 'ID3' || fs.readFileSync(car.played[2])[0] === 0xFF, 'shipped MP3');
+    assert.ok(/engine-test\.mp3$/.test(car.played[0]) && (car.heads[car.played[0]].toString('latin1') === 'ID3' || car.heads[car.played[0]][0] === 0xFF), 'shipped MP3');
     assert.ok(/PLAYER_STATE_STOP/.test(report.attempts[0].playerState), report.attempts[0].playerState);
-    assert.ok(/mp3/.test(ov.detail), ov.detail);
-    const mp3 = car.played[2];
+    assert.ok(/wav44/.test(ov.detail), ov.detail);
+    const mp3 = car.played[3];
     // stop is awaited by a second start: no restart while the own link is released
     const stopping = ov.stop();
     assert.strictEqual(await ov.start(), false, 'no start while stopping');

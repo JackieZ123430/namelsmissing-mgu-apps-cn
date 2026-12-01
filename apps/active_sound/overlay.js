@@ -65,7 +65,9 @@ class OverlayOutput {
         // Car tests 0.5.1/0.5.2 (G21): http never fetched, pipe ITEM_UNPLAYABLE, a readable 48 kHz WAV in /tmp
         // accepted but silent (clock at 0). 0.5.3 tries finished files in other formats and presses PLAY.
         // A mode only counts when the player demonstrably reads or its clock runs.
-        this.modes = o.modes || ['wav48', 'wav44', 'mp3', 'm4a'];
+        // 0.5.3 (G21): the first playFile after our own connect -> ITEM_UNPLAYABLE, every later one stopped,
+        // PLAY ignored, for WAV/MP3/AAC alike. 0.5.4 starts without our connect.
+        this.modes = o.modes || ['mp3', 'm4a', 'mp3+link', 'wav44+link'];
         this.clips = o.clips || null; this.wavCache = {};
         this.dataDir = o.dataDir || null;
         this.testWav = o.testWav || null; this.report = o.report || (() => {});
@@ -120,25 +122,50 @@ class OverlayOutput {
         if (k.length !== 1 || !id(k[0].sinkID)) throw new Error(SINK + ' not found');
         const before = await this.list('getListMainConnections', 'listMainConnections');
         if (before.some((c) => c.sourceID === s[0].sourceID && live(c))) throw new Error(SOURCE + ' is already used by another app');
-        if (this.run !== run) return;
-        this.state('connecting', 'Connecting ' + SOURCE + ' to the front speakers (on top of the media)');
-        let reply;
-        try { reply = await this.call(this.am, 'connect', { sourceID: s[0].sourceID, sinkID: k[0].sinkID }); }
-        catch (_) { this.uncertain = true; throw new Error('Overlay connect unconfirmed'); }
-        if (!ok(reply) || !id(reply.mainConnectionID) || before.some((c) => linkId(c) === reply.mainConnectionID))
-            throw new Error('AudioManager refused the overlay connection' + (reply && reply.amError ? ' (' + reply.amError + ')' : ''));
-        run.owner = { id: reply.mainConnectionID, source: s[0].sourceID, sink: k[0].sinkID };
+        run.ids = { source: s[0].sourceID, sink: k[0].sinkID };
         if (this.run !== run) return;
         // Try the inputs one after the other and keep the first one the player plays for OBSERVE_MS without
         // a playbackErrorEvent. Every attempt is recorded (requests the player made, bytes read, error).
-        const rep = { at: new Date().toISOString(), connection: run.owner.id, attempts: [] };
+        // A mode ending in '+link' connects OAPGenericOverlay to the front speakers ourselves first; without it
+        // the BMW media app is left to route the source (car tests 0.5.1-0.5.3 always connected first and the
+        // very first playFile then failed with ITEM_UNPLAYABLE, every later one stayed stopped).
+        const rep = { at: new Date().toISOString(), connection: null, attempts: [] };
         try { const c = await this.player.getValue('playerCapabilities', 1500); rep.capabilities = JSON.stringify(c).slice(0, 400); } catch (e) { rep.capabilities = 'n/a: ' + (e.message || e); }
+        await this.attempts(run, rep);
+    }
+    /** Links of the overlay source / front sink, for the report. */
+    async links(run) {
+        try {
+            const l = await this.list('getListMainConnections', 'listMainConnections');
+            return l.filter((c) => c.sourceID === run.ids.source || c.sinkID === run.ids.sink)
+                .map((c) => linkId(c) + ':' + c.sourceID + '>' + c.sinkID + ':' + c.connectionState).join(' ');
+        } catch (e) { return 'n/a'; }
+    }
+    async link(run) {
+        const before = await this.list('getListMainConnections', 'listMainConnections');
+        const own = before.find((c) => c.sourceID === run.ids.source && c.sinkID === run.ids.sink && live(c));
+        if (own) { run.foreign = linkId(own); return; }       // the media app routed it already: never ours to remove
+        this.state('connecting', 'Connecting ' + SOURCE + ' to the front speakers (on top of the media)');
+        let reply;
+        try { reply = await this.call(this.am, 'connect', { sourceID: run.ids.source, sinkID: run.ids.sink }); }
+        catch (_) { this.uncertain = true; throw new Error('Overlay connect unconfirmed'); }
+        if (!ok(reply) || !id(reply.mainConnectionID) || before.some((c) => linkId(c) === reply.mainConnectionID))
+            throw new Error('AudioManager refused the overlay connection' + (reply && reply.amError ? ' (' + reply.amError + ')' : ''));
+        run.owner = { id: reply.mainConnectionID, source: run.ids.source, sink: run.ids.sink };
+    }
+    async attempts(run, rep) {
         const isFile = (m) => !/^(fifo|url)/.test(m);
-        for (const mode of this.modes) {
+        for (const full of this.modes) {
             if (this.run !== run) return;
-            const at = { mode, requests: [], bytes: 0, states: [] }, served0 = this.stats.served;
+            const mode = full.replace('+link', '');
+            const at = { mode: full, requests: [], bytes: 0, states: [] }, served0 = this.stats.served;
             rep.attempts.push(at); run.attempt = at; run.playerError = null;
-            this.state('connecting', 'Trying input ' + mode);
+            if (/\+link$/.test(full) && !run.owner && !run.foreign) {
+                await this.link(run);
+                rep.connection = run.owner ? run.owner.id : 'media app ' + run.foreign;
+                if (this.run !== run) return;
+            }
+            this.state('connecting', 'Trying input ' + full);
             let target;
             try {
                 if (mode === 'fifo') target = await this.openFifo(run);
@@ -154,6 +181,7 @@ class OverlayOutput {
             let played;
             try { played = await this.call(this.player, 'playFile', { path: target, languageCode: 0 }); } catch (e) { played = { error: e.message }; }
             at.playFile = JSON.stringify(played).slice(0, 160);
+            at.linksBefore = await this.links(run);
             if (!playerOk(played)) { at.result = 'refused'; this.closeInput(run); continue; }
             // proof of playback: bytes read from our stream/pipe, or the player's clock moving.
             // After 1 s without proof press PLAY once: the overlay player may load the item stopped.
@@ -171,6 +199,7 @@ class OverlayOutput {
                 }
             }
             try { at.playerState = JSON.stringify(await this.player.getValue('playerState', 1500)).slice(0, 120); } catch (e) { at.playerState = 'n/a: ' + (e.message || e); }
+            at.linksAfter = await this.links(run);
             if (run.playerError || !proof) {
                 at.result = run.playerError ? 'playback error' : 'silent (player did not read, clock stood still)';
                 if (run.playerError) at.error = typeof run.playerError === 'object' ? JSON.stringify(run.playerError).slice(0, 300) : String(run.playerError);
@@ -180,7 +209,7 @@ class OverlayOutput {
                 continue;
             }
             at.result = 'playing';
-            run.mode = mode;
+            run.mode = mode; run.clip = isFile(mode);
             this.report(rep);
             this.log.info('[Active Sound] overlay attempts: ' + JSON.stringify(rep));
             this.state('playing', isFile(mode)
@@ -315,9 +344,11 @@ class OverlayOutput {
             if (this.run !== run) return;
             try {
                 if (run.playerError) throw new Error('BMW player reports a playback error' + (typeof run.playerError === 'object' ? ' ' + JSON.stringify(run.playerError).slice(0, 80) : ''));
-                if (run.mode && run.mode.indexOf('file') === 0 && Date.now() - run.startedAt > 12000) throw new Error('Test file played; the live stream was not accepted (see overlay report)');
-                const links = await this.list('getListMainConnections', 'listMainConnections');
-                if (!links.some((c) => linkId(c) === run.owner.id && live(c))) throw new Error('Overlay connection was ended by the car');
+                if (run.clip && Date.now() - run.startedAt > 12000) throw new Error('Test clip ' + run.mode + ' played (see overlay report)');
+                if (run.owner) {
+                    const links = await this.list('getListMainConnections', 'listMainConnections');
+                    if (!links.some((c) => linkId(c) === run.owner.id && live(c))) throw new Error('Overlay connection was ended by the car');
+                }
                 try {
                     const t = await this.player.getValue('currentItemTime', 1500);
                     this.stats.playerTime = t && Number.isFinite(t.elapsed) ? t.elapsed : null;
@@ -341,8 +372,8 @@ class OverlayOutput {
         this.run = null;
         this.closeInput(run);
         try {
+            if (run.fileStarted) await this.stopPlayer();
             if (run.owner) {
-                if (run.fileStarted) await this.stopPlayer();
                 const links = await this.list('getListMainConnections', 'listMainConnections');
                 if (links.some((c) => linkId(c) === run.owner.id && live(c))) {
                     const r = await this.call(this.am, 'disconnect', { mainConnectionID: run.owner.id });
