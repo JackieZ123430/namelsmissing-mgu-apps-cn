@@ -61,6 +61,16 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_cp_probe test_carplay_format
 LD_PRELOAD=./build/libmgu_cp_probe.so ./build/test_cp_probe build/probe.log
 ```
 
+### Field note 2026-12-01: never `systemctl restart carplay`
+
+The first in-car probe attempt rebooted the head unit. Sequence from the crash journal kept by Waze on Cluster:
+
+1. `systemctl restart carplay` sends SIGTERM. The **stock** process (probe not loaded) segfaulted while stopping (`AirPlayScreenRe` in `libvsomeip3-cfg.so.3.1.34`).
+2. The unit failed with `signal`, so `OnFailure=mediaddpserver_kill.service` ran; `mediaddpserver` was killed with SIGQUIT and the crash handler restarted the MGU (restart record `carplay`, `core-dump`).
+3. Independently, the probe was not loaded: `/var/opt/mgu-cp-probe` had been created with mode `0700`, so `cia_13002` could not open the library (`ld.so: ... cannot be preloaded ... ignored`).
+
+Rules for the next attempt: restart CarPlay the way Waze's `patchd.js` does it, i.e. SIGKILL the main PID (Waze's drop-in sets `SuccessExitStatus=SIGKILL`, so `OnFailure` does not run), wait until it is reaped, then `systemctl start carplay`; the same for rollback. The probe directory and library must be `0755`. A runtime drop-in under `/run/systemd/system` disappears with the next boot, so a reboot is always a full rollback.
+
 ## Build and test on a development PC
 
 ```sh
