@@ -1,4 +1,4 @@
-# Active Sound 0.5.4 — MGU / iDrive 7
+# Active Sound 0.5.5 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,10 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.5.5: Verbindung erst nach dem Laden (Test)
+
+Fahrzeugtest mit 0.5.4: Ohne eigene Verbindung nimmt der Player das MP3 an und meldet keinen Fehler. Schon nach 0,5 s steht die Uhr aber am Clip-Ende (6060 ms, `PLAYER_STATE_STOP`). Die Overlay-Quelle ist dabei mit keinem Ausgang verbunden, der Clip läuft also ohne Tonweg durch. 0.5.4 hatte das fälschlich als Wiedergabe gewertet und den Test alle 15 s wiederholt. 0.5.5 verbindet `OAPGenericOverlay` erst **direkt nach** `playFile` mit dem Front-Ausgang (`+late`). Als Wiedergabe gilt nur noch eine Uhr, die zwischen zwei Messungen weiterläuft und noch nicht am Ende steht. Ein Testclip wird nicht mehr automatisch wiederholt (5 min Pause).
 
 ## 0.5.4: Overlay ohne eigene Verbindung (Test)
 

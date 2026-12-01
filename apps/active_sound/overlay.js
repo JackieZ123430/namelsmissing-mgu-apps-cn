@@ -32,6 +32,7 @@ const TICK_MS = 10;
 const T = 2200;
 const SIZED = 10 * 60 * RATE * 4;     // 'url-sized': 10 minutes announced
 const OBSERVE_MS = 2500;             // how long an attempt must run without a player error
+const CLIP_END_MS = 5800;            // test clips are 6 s long; currentItemTime.elapsed is in ms
 
 const ok = (r) => r && (r.amError === 'E_OK' || r.amError === 0);
 const playerOk = (r) => r && (r.EntError === 'OK' || r.EntError === 0 || r.EntError === undefined && !r.error);
@@ -67,7 +68,9 @@ class OverlayOutput {
         // A mode only counts when the player demonstrably reads or its clock runs.
         // 0.5.3 (G21): the first playFile after our own connect -> ITEM_UNPLAYABLE, every later one stopped,
         // PLAY ignored, for WAV/MP3/AAC alike. 0.5.4 starts without our connect.
-        this.modes = o.modes || ['mp3', 'm4a', 'mp3+link', 'wav44+link'];
+        // 0.5.4 (G21): without any link MP3 'played' with no sound - the clock was at the clip end after 0.5 s,
+        // the overlay source stayed unconnected. 0.5.5 connects right after playFile ('+late').
+        this.modes = o.modes || ['mp3+late', 'wav44+late', 'm4a+late'];
         this.clips = o.clips || null; this.wavCache = {};
         this.dataDir = o.dataDir || null;
         this.testWav = o.testWav || null; this.report = o.report || (() => {});
@@ -157,7 +160,7 @@ class OverlayOutput {
         const isFile = (m) => !/^(fifo|url)/.test(m);
         for (const full of this.modes) {
             if (this.run !== run) return;
-            const mode = full.replace('+link', '');
+            const mode = full.replace(/\+(link|late)$/, '');
             const at = { mode: full, requests: [], bytes: 0, states: [] }, served0 = this.stats.served;
             rep.attempts.push(at); run.attempt = at; run.playerError = null;
             if (/\+link$/.test(full) && !run.owner && !run.foreign) {
@@ -183,14 +186,27 @@ class OverlayOutput {
             at.playFile = JSON.stringify(played).slice(0, 160);
             at.linksBefore = await this.links(run);
             if (!playerOk(played)) { at.result = 'refused'; this.closeInput(run); continue; }
+            // '+late': connect the overlay source only once the player has its item (0.5.4: without any link the
+            // clip 'ran' to its end at once - clock 6060 ms after 0.5 s - with no route to a speaker)
+            if (/\+late$/.test(full) && !run.owner && !run.foreign) {
+                try { await this.link(run); } catch (e) { at.linkError = e.message; }
+                rep.connection = run.owner ? run.owner.id : run.foreign ? 'media app ' + run.foreign : null;
+                if (this.run !== run) return;
+            }
             // proof of playback: bytes read from our stream/pipe, or the player's clock moving.
             // After 1 s without proof press PLAY once: the overlay player may load the item stopped.
-            let proof = false;
+            // A file only counts when its clock advances between two samples and is not already at the end
+            // (an item without a route runs through at once).
+            let proof = false, last = null;
+            at.times = [];
             for (let t = 0; t < OBSERVE_MS && this.run === run && !run.playerError && !proof; t += 500) {
                 await this.wait(500);
                 at.bytes = (this.stats.served - served0) * 4;
                 at.playerTime = await this.playerTime();
-                proof = (!isFile(mode) && run.res && at.bytes > 0) || (at.playerTime !== null && at.playerTime > 0);
+                at.times.push(at.playerTime);
+                const moving = at.playerTime !== null && last !== null && at.playerTime > last && at.playerTime < CLIP_END_MS;
+                last = at.playerTime;
+                proof = (!isFile(mode) && run.res && at.bytes > 0) || (isFile(mode) ? moving : at.playerTime !== null && at.playerTime > 0);
                 if (!proof && !run.playerError && t === 500 && !at.kicked) {
                     at.kicked = true;
                     for (const action of ['PRESS', 'RELEASE']) {
@@ -201,7 +217,9 @@ class OverlayOutput {
             try { at.playerState = JSON.stringify(await this.player.getValue('playerState', 1500)).slice(0, 120); } catch (e) { at.playerState = 'n/a: ' + (e.message || e); }
             at.linksAfter = await this.links(run);
             if (run.playerError || !proof) {
-                at.result = run.playerError ? 'playback error' : 'silent (player did not read, clock stood still)';
+                at.result = run.playerError ? 'playback error'
+                    : at.times.length && at.times[0] >= CLIP_END_MS ? 'ran through at once (no audio route)'
+                    : 'silent (player did not read, clock stood still)';
                 if (run.playerError) at.error = typeof run.playerError === 'object' ? JSON.stringify(run.playerError).slice(0, 300) : String(run.playerError);
                 await this.stopPlayer();
                 this.closeInput(run);

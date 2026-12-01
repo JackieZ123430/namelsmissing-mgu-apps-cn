@@ -102,7 +102,7 @@ mgu.run({
             if (s.status === 'error') {
                 say('Overlay: ' + s.detail);
                 // the player refused every input: do not hammer it every 15 s
-                if (/did not play|not accepted/.test(s.detail)) ovRetryAt = Date.now() + 5 * 60000;
+                if (/did not play|not accepted|Test clip/.test(s.detail)) ovRetryAt = Date.now() + 5 * 60000;
             }
             log.info('overlay ' + s.status + (s.detail ? ': ' + s.detail : ''));
             dirty = true;

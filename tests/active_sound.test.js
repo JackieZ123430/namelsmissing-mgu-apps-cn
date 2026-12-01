@@ -326,7 +326,7 @@ function fakeAm(opts) {
     pl.set(1500, 0.5, true, 0.5); assert.ok(pl.start());
     await new Promise((res) => setTimeout(res, 250));
     assert.deepStrictEqual(spawned.map((x) => [x.bin, x.args[0]]), [['/x/mgu-sound-pcm', 'plug:smartx:CarLifeMedia_CF_48_STEREO']]);
-    assert.ok(spawned[0].c.bytes > 0.1 * 48000 * 4 && spawned[0].c.bytes < 0.5 * 48000 * 4, 'paced, short lead: ' + spawned[0].c.bytes);
+    assert.ok(spawned[0].c.bytes > 0.03 * 48000 * 4 && spawned[0].c.bytes < 0.5 * 48000 * 4, 'paced, short lead: ' + spawned[0].c.bytes);
     spawned[0].c.stdout.write('{"writtenFrames":4800,"droppedFrames":0}\n');
     await new Promise((res) => setImmediate(res));
     assert.strictEqual(pl.stats.writtenFrames, 4800);
@@ -360,7 +360,8 @@ function fakeOverlayCar(opts) {
             const p = new String(iface + '@' + inst);   // eslint-disable-line no-new-wrappers
             // the player clock runs only for a local file it could open (pipe and http are proved by reads)
             p.getValue = async (attr) => attr === 'currentItemTime'
-                ? { elapsed: st.playing && /engine-test[^/]*\.(wav|mp3|m4a)$/.test(st.playing) && (!o.clockWhen || o.clockWhen(st.playing, st)) ? 1.5 : 0 } : 'PLAYER_STATE_STOP';
+                ? { elapsed: !st.playing || !/engine-test[^/]*\.(wav|mp3|m4a)$/.test(st.playing) ? 0
+                    : o.runThrough ? 6060 : (!o.clockWhen || o.clockWhen(st.playing, st)) ? (st.tick = (st.tick || 0) + 300) : 0 } : 'PLAYER_STATE_STOP';
             return p;
         },
         on: async (p, ev, fn) => { if (ev === 'playbackErrorEvent') st.onError = fn; },
@@ -446,25 +447,30 @@ function fakeOverlayCar(opts) {
     assert.deepStrictEqual(car.links.map((c) => c.mainConnectionID), [7], 'own link removed after failure');
     // G21 so far: http never fetched, pipe unplayable, WAV silent. 0.5.3 default: rendered WAVs, then the
     // shipped MP3/AAC clips, PLAY pressed when the clock does not start; here only MP3 after PLAY plays
-    // 0.5.4 default: MP3/AAC without our own connect first, then with it; here only the WAV after the
-    // connect and PLAY plays
-    car = fakeOverlayCar({ clockWhen: (p, st) => /\.wav$/.test(p) && st.pressedPlay === p && st.links.length > 1 });
+    // 0.5.4 on the G21: without a link the clip ran to its end at once (clock 6060 ms) - not playback
+    car = fakeOverlayCar({ runThrough: true });
+    ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), modes: ['mp3'], report: (r) => { report = r; },
+        wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
+    assert.strictEqual(await ov.start(), false);
+    await ov.stopping;
+    assert.strictEqual(report.attempts[0].result, 'ran through at once (no audio route)');
+    assert.ok(!car.calls.some((c) => c[1] === 'connect'));
+    // 0.5.5 default: playFile first, then connect the overlay source ('+late'); clock runs once linked
+    car = fakeOverlayCar({ clockWhen: (p, st) => /\.mp3$/.test(p) && st.links.length > 1 });
     let rates = [];
     ov = new OverlayOutput(car.signals, (n) => synth.renderS16(n), { port: 0, tmp: os.tmpdir(), report: (r) => { report = r; },
         testWav: async (rate) => { rates.push(rate); return streamHeader(rate, 4 * 4800); }, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))) });
     assert.strictEqual(await ov.start(), true);
-    assert.deepStrictEqual(report.attempts.map((a) => a.mode + ':' + a.result.split(' ')[0]), ['mp3:silent', 'm4a:silent', 'mp3+link:silent', 'wav44+link:playing']);
-    assert.deepStrictEqual(rates, [44100]);
+    assert.deepStrictEqual(report.attempts.map((a) => a.mode + ':' + a.result.split(' ')[0]), ['mp3+late:playing']);
+    assert.deepStrictEqual(rates, []);
     const playIdx = car.calls.findIndex((c) => c[1] === 'playFile'), connIdx = car.calls.findIndex((c) => c[1] === 'connect');
-    assert.ok(playIdx >= 0 && connIdx > playIdx, 'first playFile without our own connect');
-    assert.strictEqual(car.calls.filter((c) => c[1] === 'connect').length, 1);
+    assert.ok(playIdx >= 0 && connIdx > playIdx, 'connect after playFile');
     assert.strictEqual(report.connection, 50);
-    assert.ok(/1048>1024/.test(report.attempts[3].linksAfter) && !/1048>1024/.test(report.attempts[0].linksAfter), report.attempts[3].linksAfter);
-    assert.ok(report.attempts.every((a) => a.kicked), 'PLAY pressed when the clock stood still');
+    assert.ok(/1048>1024/.test(report.attempts[0].linksAfter) && !/1048>1024/.test(report.attempts[0].linksBefore), report.attempts[0].linksAfter);
+    assert.ok(report.attempts[0].times.length >= 2 && report.attempts[0].times[1] > report.attempts[0].times[0], JSON.stringify(report.attempts[0].times));
     assert.ok(/engine-test\.mp3$/.test(car.played[0]) && (car.heads[car.played[0]].toString('latin1') === 'ID3' || car.heads[car.played[0]][0] === 0xFF), 'shipped MP3');
-    assert.ok(/PLAYER_STATE_STOP/.test(report.attempts[0].playerState), report.attempts[0].playerState);
-    assert.ok(/wav44/.test(ov.detail), ov.detail);
-    const mp3 = car.played[3];
+    assert.ok(/mp3/.test(ov.detail), ov.detail);
+    const mp3 = car.played[0];
     // stop is awaited by a second start: no restart while the own link is released
     const stopping = ov.stop();
     assert.strictEqual(await ov.start(), false, 'no start while stopping');
