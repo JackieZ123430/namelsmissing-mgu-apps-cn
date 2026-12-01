@@ -6,7 +6,7 @@ const { Diag } = require('./kit/diag');
 const M = require('./model');
 const E = require('./ecu');
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const groups = [
     { iface: 'de.bmw.infotainment.climate.climatemaster.ClimateMaster', fields: {
         statusAvailableParkingFunctionsRES: ['RES availability', M.availability, true],
@@ -110,19 +110,25 @@ mgu.run({ async start(ctx) {
     ui.onClick('BTN_ECU', () => { ecuCheck().catch((e) => log.warn(String(e))); });
     ui.onClick('BTN_PAGE', () => { page = page ? 0 : 1; });
     ui.onClick('BTN_EXPORT', () => {
+        // The data directory is provisioned by MainApp and may be read-only on
+        // the car; write straight into it like the settings store (no mkdir:
+        // Node 8's fs.mkdirSync ignores {recursive} and throws EEXIST here).
+        const target = path.join(ctx.dataDir, 'res-diagnostics.json');
         try {
-            const target = path.join(ctx.dataDir, 'res-diagnostics.json');
             const providers = groups.map((g) => ({ iface: g.iface, available: !!(subs[g.iface] && subs[g.iface].available), error: subs[g.iface] && subs[g.iface].error || null }));
-            fs.mkdirSync(ctx.dataDir, { recursive: true });
-            fs.writeFileSync(target + '.tmp', JSON.stringify({
+            const body = JSON.stringify({
                 version: VERSION, at: new Date().toISOString(), readOnly: true,
                 verdict: currentVerdict(), providers, samples, history,
                 ecuCheck: ecu ? { at: new Date(ecuAt).toISOString(), ecus: ecu } : null,
-            }, null, 2));
-            fs.renameSync(target + '.tmp', target);
-            notice = 'Saved res-diagnostics.json in app data directory';
+            }, null, 2);
+            fs.writeFileSync(target, body, 'utf8');
+            if (fs.readFileSync(target, 'utf8') !== body) throw new Error('read-back mismatch');
+            notice = 'Saved res-diagnostics.json (' + ctx.dataDir + ')';
             log.info('RES export: ' + target);
-        } catch (e) { notice = 'Export failed'; log.warn(String(e)); }
+        } catch (e) {
+            notice = 'Export failed: ' + (e && e.code ? e.code + ' ' : '') + (e && e.message || e) + ' [' + (ctx.storageInfo || '') + ']';
+            log.warn('RES export failed: ' + target + ': ' + String(e));
+        }
     });
 
     const COLORS = { 'NOT SUPPORTED': '#e07a6f', 'NOT ENABLED': '#eabf75', 'COMMUNICATION ERROR': '#e07a6f', ADVERTISED: '#7fd18b' };

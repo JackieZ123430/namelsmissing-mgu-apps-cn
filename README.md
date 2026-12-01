@@ -75,7 +75,7 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
 | [**GameStation**](apps/mgu_gamestation/README.md) | **0.8.1** | Stable | Offline retro games and the original Mineworks Tycoon, GPU fullscreen, dedicated-route game audio, native NES, experimental PlayStation support, and iDrive or phone controls. Individual cores and audio routes may still need vehicle validation. |
-| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.2.0** | Experimental | Local videos and YouTube links using the head-unit playback tool; web video needs internet. |
+| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.2.1** | Experimental | Local videos and YouTube links using the head-unit playback tool; web video needs internet. |
 
 ### Sound
 
@@ -98,7 +98,7 @@ Use lighting effects only while safely parked in P on private ground, with nobod
 
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
-| [**Remote Start Diagnostics**](apps/remote_start_diagnostics/README.md) | **0.2.0** | Experimental / read-only | Checks remote engine start (RES) support: climate and engine signals plus a read-only BDC/DDE/IHKA check (identity, RES menu, DDE RES history, RES fault codes) with a verdict; exports local diagnostic JSON. No engine start/stop commands or coding. |
+| [**Remote Start Diagnostics**](apps/remote_start_diagnostics/README.md) | **0.2.1** | Experimental / read-only | Checks remote engine start (RES) support: climate and engine signals plus a read-only BDC/DDE/IHKA check (identity, RES menu, DDE RES history, RES fault codes) with a verdict; exports local diagnostic JSON. No engine start/stop commands or coding. |
 | [**Phone Terminal**](apps/mgu_phone_terminal/README.md) | **0.1.7** | Advanced / privileged | Temporary phone-browser terminal with QR pairing, commands, output and file downloads. Uses root privileges; verify local reachability and access controls on your MGU before relying on it. |
 
 ### Background components installed with apps

@@ -1,4 +1,4 @@
-# Remote Start Diagnostics 0.2.0 (experimental)
+# Remote Start Diagnostics 0.2.1 (experimental)
 
 Read-only diagnostic app for ID7. It does not start or stop the engine, write codings, change diagnostic sessions or run routines. Its only purpose is to find out whether the car supports Remote Engine Start (RES) natively and, if not, which control unit stops it.
 
