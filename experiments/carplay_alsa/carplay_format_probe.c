@@ -12,7 +12,9 @@
  * vDSO clock read and relaxed atomics. No locks, no allocation, no I/O. A
  * signal-blocked logger thread (started lazily at the first snd_pcm_open)
  * writes text lines to MGU_CP_PROBE_LOG (default /tmp/mgu-cp-probe.<pid>.log),
- * capped at 512 KiB. Built for the MGU's glibc 2.27 (see symbol pins below).
+ * capped at 512 KiB. Link it against mgu_abi/ stubs so it loads on the MGU's
+ * glibc 2.27 (dlsym in libdl.so.2, pthread_* in libpthread.so.0); verify with
+ * mgu_abi/check_mgu_abi.py.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -30,16 +32,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#if defined(__x86_64__) && defined(__GLIBC__) && !defined(MGU_PROBE_NO_SYMVER)
-/* Newer glibc moved these into libc with GLIBC_2.34 versions; the MGU has 2.27. */
-__asm__(".symver pthread_create,pthread_create@GLIBC_2.2.5");
-__asm__(".symver pthread_once,pthread_once@GLIBC_2.2.5");
-__asm__(".symver pthread_sigmask,pthread_sigmask@GLIBC_2.2.5");
-__asm__(".symver pthread_mutex_lock,pthread_mutex_lock@GLIBC_2.2.5");
-__asm__(".symver pthread_mutex_unlock,pthread_mutex_unlock@GLIBC_2.2.5");
-__asm__(".symver pthread_detach,pthread_detach@GLIBC_2.2.5");
-__asm__(".symver dlsym,dlsym@GLIBC_2.2.5");
-#endif
 
 #define PROBE_VERSION 1
 #define SLOTS 16

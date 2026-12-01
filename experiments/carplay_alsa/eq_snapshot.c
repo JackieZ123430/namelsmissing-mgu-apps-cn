@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 static const char MAGIC[8] = {'M', 'G', 'E', 'Q', 'S', 'N', 'P', '1'};
@@ -91,7 +92,8 @@ int mgu_eq_snapshot_read(const char *path, MguEqSnapshot *out) {
     unsigned char buf[MGU_EQ_SNAPSHOT_SIZE + 1];
     struct stat st;
     int rc = MGU_EQ_SNAP_EIO;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+    /* Raw syscall: glibc 2.27 on the MGU exports no fstat symbol (only __fxstat). */
+    if (syscall(SYS_fstat, fd, &st) == 0 && S_ISREG(st.st_mode)) {
         if (st.st_size != MGU_EQ_SNAPSHOT_SIZE) rc = MGU_EQ_SNAP_ESIZE;
         else {
             size_t got = 0;

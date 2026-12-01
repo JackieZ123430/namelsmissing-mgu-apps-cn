@@ -50,16 +50,22 @@ Equalizer app --control.sock--> mgu-equalizer-dsp 0.2.3
 `carplay_format_probe.c` is a separate pass-through `LD_PRELOAD` library. It does not change PCM data or return values and never reads samples. Per PCM handle it logs name, playback/capture, negotiated format, channels, rate, access, period and buffer size, call counts and frames of `snd_pcm_writei` / `snd_pcm_mmap_writei`, frames per call, short writes, errors, writer threads and the largest gap between writes.
 
 - Write path: fixed 16-slot pointer scan, vDSO clock and relaxed atomics only. A signal-blocked logger thread writes once per second (stats every 10 s) to `MGU_CP_PROBE_LOG` (default `/tmp/mgu-cp-probe.<pid>.log`), capped at 512 KiB.
-- glibc: symbols are pinned so the library needs at most `GLIBC_2.17` (MGU has 2.27); CI checks this and the `NEEDED` list.
+- glibc: link against the stubs in `mgu_abi/` so `dlsym` binds to `libdl.so.2` and `pthread_*` to `libpthread.so.0`, as on the MGU's glibc 2.27; `mgu_abi/check_mgu_abi.py` (also in CI) rejects anything else. Before touching `carplay.service`, preflight on the car with `LD_BIND_NOW=1 LD_PRELOAD=<lib> /bin/ls /`.
 - Use in the car only by a temporary systemd drop-in for `carplay.service` that keeps `libschedconfig.so.1` and Waze's `libwocpatch.so` in `LD_PRELOAD`, with a CarPlay restart and an agreed rollback. Not shipped by the Store.
 
 ```sh
+sh mgu_abi/build.sh build/mgu_abi
 cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -o build/libmgu_cp_probe.so carplay_format_probe.c \
-  -Wl,--no-as-needed -l:libpthread.so.0 -l:libdl.so.2
+  -Wl,--no-as-needed build/mgu_abi/libdl.so.2 build/mgu_abi/libpthread.so.0 build/mgu_abi/libm.so.6
+python3 mgu_abi/check_mgu_abi.py build/libmgu_cp_probe.so
 cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_cp_probe test_carplay_format_probe.c \
   -Lbuild -lfakealsa_live -lmgu_cp_probe -Wl,-rpath,'$ORIGIN'
 LD_PRELOAD=./build/libmgu_cp_probe.so ./build/test_cp_probe build/probe.log
 ```
+
+### Field note 2026-12-01, second attempt: glibc symbol binding
+
+The SIGKILL + `systemctl start` path worked (no `OnFailure`), but the new carplay process died at startup: `relocation error: libmgu_cp_probe.so: symbol dlsym version GLIBC_2.2.5 not defined in file libc.so.6 with link time reference`. The `.symver` pins fixed the version but not the file: linked on glibc 2.39, `dlsym`/`pthread_*` are recorded against `libc.so.6`, while glibc 2.27 has them in `libdl.so.2`/`libpthread.so.0`. The unit failed with `exit-code`, `mediaddpserver` was killed, and the MGU restarted again. Waze on Cluster's recovery counted two patched crashes and turned its in-memory CarPlay patch off (its *Patch* button applies it again). Fixed with the `mgu_abi/` link stubs and checker; the live filter had the same problem plus `fstat@GLIBC_2.33` and `pow@GLIBC_2.29` and is fixed too.
 
 ### Field note 2026-12-01: never `systemctl restart carplay`
 
