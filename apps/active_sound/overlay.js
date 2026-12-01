@@ -53,7 +53,8 @@ function streamHeader(rate, dataBytes) {
 class OverlayOutput {
     /**
      * signals: ctx.signals; render(n) -> Buffer of n S16LE stereo frames at 48 kHz;
-     * opts: { log, onState, port, wait, tmp, modes, execFile, testWav() -> Promise<Buffer>, report(obj) }
+     * opts: { log, onState, port, wait, tmp, modes, execFile, testWav(rate) -> Promise<Buffer>, clips: { mp3, m4a } (base64),
+     *         report(obj) }
      */
     constructor(signals, render, opts) {
         const o = opts || {};
@@ -61,9 +62,11 @@ class OverlayOutput {
         this.log = o.log || console; this.onState = o.onState || (() => {});
         this.port = o.port === undefined ? PORT : o.port;
         this.wait = o.wait || delay; this.tmp = o.tmp || '/tmp';
-        // Car test 0.5.1: the player never fetched the http URL (ITEM_UNPLAYABLE, then silence), so local
-        // paths come first. A mode only counts when the player demonstrably reads or its clock runs.
-        this.modes = o.modes || ['fifo', 'file', 'file-uri', 'file-data', 'url', 'url-sized'];
+        // Car tests 0.5.1/0.5.2 (G21): http never fetched, pipe ITEM_UNPLAYABLE, a readable 48 kHz WAV in /tmp
+        // accepted but silent (clock at 0). 0.5.3 tries finished files in other formats and presses PLAY.
+        // A mode only counts when the player demonstrably reads or its clock runs.
+        this.modes = o.modes || ['wav48', 'wav44', 'mp3', 'm4a'];
+        this.clips = o.clips || null; this.wavCache = {};
         this.dataDir = o.dataDir || null;
         this.testWav = o.testWav || null; this.report = o.report || (() => {});
         this.execFile = o.execFile || cp.execFile;
@@ -72,6 +75,7 @@ class OverlayOutput {
         this.status = 'off'; this.detail = '';
         this.stats = { clients: 0, served: 0, firstByteMs: null, playerTime: null };
     }
+    get stopping() { return this._stopping || null; }
     state(status, detail) { this.status = status; this.detail = detail || ''; this.onState({ status, detail: this.detail }); }
     playing() { return !!this.run; }
     url() { return 'http://127.0.0.1:' + this.run.port + '/engine-' + this.token + '.wav'; }
@@ -81,6 +85,12 @@ class OverlayOutput {
         if (!this.player) {
             const p = await this.signals.proxy(PLAYER, INSTANCE);
             try { await this.signals.on(p, 'playbackErrorEvent', (e) => { if (this.run) this.run.playerError = e || true; }); } catch (_) { /* optional */ }
+            try {
+                await this.signals.on(p, 'playerState', (v) => {
+                    const a = this.run && this.run.attempt;
+                    if (a && a.states.length < 12) a.states.push(String(v && typeof v === 'object' ? JSON.stringify(v) : v));
+                });
+            } catch (_) { /* optional */ }
             this.player = p;
         }
     }
@@ -93,6 +103,7 @@ class OverlayOutput {
     /** Start: stream server, connect, playFile. Resolves when the player was asked to play. */
     start() {
         if (this.run) return Promise.resolve(true);
+        if (this._stopping) return Promise.resolve(false);      // the previous run still releases its link
         if (this.uncertain) { this.state('error', 'Overlay connect unconfirmed earlier; restart the app'); return Promise.resolve(false); }
         const run = { t0: 0, produced: 0, res: null, server: null, timer: null, owner: null, startedAt: Date.now(), playerError: null };
         this.run = run;
@@ -121,21 +132,22 @@ class OverlayOutput {
         // Try the inputs one after the other and keep the first one the player plays for OBSERVE_MS without
         // a playbackErrorEvent. Every attempt is recorded (requests the player made, bytes read, error).
         const rep = { at: new Date().toISOString(), connection: run.owner.id, attempts: [] };
-        const isFile = (m) => m.indexOf('file') === 0;
+        try { const c = await this.player.getValue('playerCapabilities', 1500); rep.capabilities = JSON.stringify(c).slice(0, 400); } catch (e) { rep.capabilities = 'n/a: ' + (e.message || e); }
+        const isFile = (m) => !/^(fifo|url)/.test(m);
         for (const mode of this.modes) {
             if (this.run !== run) return;
-            if (isFile(mode) && !this.testWav) continue;
-            if (mode === 'file-data' && !this.dataDir) continue;
-            const at = { mode, requests: [], bytes: 0 }, served0 = this.stats.served;
+            const at = { mode, requests: [], bytes: 0, states: [] }, served0 = this.stats.served;
             rep.attempts.push(at); run.attempt = at; run.playerError = null;
             this.state('connecting', 'Trying input ' + mode);
             let target;
             try {
                 if (mode === 'fifo') target = await this.openFifo(run);
-                else if (isFile(mode)) {
-                    const file = await this.writeTestFile(run, mode === 'file-data' ? this.dataDir : null);
-                    target = mode === 'file-uri' ? 'file://' + file : file;
-                } else target = await this.listen(run, mode === 'url-sized' ? SIZED : 0);
+                else if (mode === 'url' || mode === 'url-sized') target = await this.listen(run, mode === 'url-sized' ? SIZED : 0);
+                else {
+                    const clip = await this.testClip(mode);
+                    if (!clip) { at.result = 'skipped (no clip)'; continue; }
+                    target = await this.writeTestFile(run, clip.name, clip.data);
+                }
             } catch (e) { at.result = 'input failed: ' + e.message; continue; }
             at.target = target;
             run.fileStarted = true;
@@ -143,15 +155,22 @@ class OverlayOutput {
             try { played = await this.call(this.player, 'playFile', { path: target, languageCode: 0 }); } catch (e) { played = { error: e.message }; }
             at.playFile = JSON.stringify(played).slice(0, 160);
             if (!playerOk(played)) { at.result = 'refused'; this.closeInput(run); continue; }
-            // proof of playback: bytes read from our stream/pipe, or the player's clock moving
+            // proof of playback: bytes read from our stream/pipe, or the player's clock moving.
+            // After 1 s without proof press PLAY once: the overlay player may load the item stopped.
             let proof = false;
             for (let t = 0; t < OBSERVE_MS && this.run === run && !run.playerError && !proof; t += 500) {
                 await this.wait(500);
                 at.bytes = (this.stats.served - served0) * 4;
                 at.playerTime = await this.playerTime();
                 proof = (!isFile(mode) && run.res && at.bytes > 0) || (at.playerTime !== null && at.playerTime > 0);
+                if (!proof && !run.playerError && t === 500 && !at.kicked) {
+                    at.kicked = true;
+                    for (const action of ['PRESS', 'RELEASE']) {
+                        try { at.play = JSON.stringify(await this.call(this.player, 'sendButtonEvent', { button: 'PLAY', action })).slice(0, 80); } catch (e) { at.play = 'error ' + e.message; }
+                    }
+                }
             }
-            try { const ps = await this.player.getValue('playerState', 1500); at.playerState = JSON.stringify(ps).slice(0, 120); } catch (_) { /* optional */ }
+            try { at.playerState = JSON.stringify(await this.player.getValue('playerState', 1500)).slice(0, 120); } catch (e) { at.playerState = 'n/a: ' + (e.message || e); }
             if (run.playerError || !proof) {
                 at.result = run.playerError ? 'playback error' : 'silent (player did not read, clock stood still)';
                 if (run.playerError) at.error = typeof run.playerError === 'object' ? JSON.stringify(run.playerError).slice(0, 300) : String(run.playerError);
@@ -163,16 +182,29 @@ class OverlayOutput {
             at.result = 'playing';
             run.mode = mode;
             this.report(rep);
-            this.log.info('[Active Sound] overlay attempts: ' + JSON.stringify(rep.attempts));
+            this.log.info('[Active Sound] overlay attempts: ' + JSON.stringify(rep));
             this.state('playing', isFile(mode)
-                ? 'Overlay test file plays (6 s, ' + mode + ') - live input not accepted, see report'
+                ? 'Overlay test clip plays (6 s, ' + mode + ') - see report'
                 : 'Overlay: BMW player plays the live stream (' + mode + ')');
             this.watch(run);            // runs until stop(); start() resolves now
             return;
         }
         this.report(rep);
-        this.log.info('[Active Sound] overlay attempts: ' + JSON.stringify(rep.attempts));
+        this.log.info('[Active Sound] overlay attempts: ' + JSON.stringify(rep));
         throw new Error('BMW player did not play any input (' + rep.attempts.map((a) => a.mode + ': ' + a.result).join(', ') + ')');
+    }
+    /** Test clip for a file mode: { name, data } or null. wav48/wav44 are rendered, mp3/m4a are shipped. */
+    async testClip(mode) {
+        if (mode === 'wav48' || mode === 'wav44' || mode === 'file') {
+            if (!this.testWav) return null;
+            const rate = mode === 'wav44' ? 44100 : 48000;
+            if (!this.wavCache[rate]) this.wavCache[rate] = await this.testWav(rate);
+            return { name: 'engine-test-' + rate + '.wav', data: this.wavCache[rate] };
+        }
+        let clips = this.clips;
+        if (!clips) { try { clips = this.clips = require('./overlay_clips'); } catch (_) { return null; } }
+        if (!clips[mode]) return null;
+        return { name: 'engine-test.' + mode, data: Buffer.from(clips[mode], 'base64') };
     }
     async playerTime() {
         try { const tm = await this.player.getValue('currentItemTime', 1500); return tm && Number.isFinite(tm.elapsed) ? tm.elapsed : null; }
@@ -183,13 +215,12 @@ class OverlayOutput {
             try { await this.call(this.player, 'sendButtonEvent', { button: 'STOP', action }); } catch (_) { /* best effort */ }
         }
     }
-    /** Finite WAV test file (6 s of engine sound) in a world-readable temp folder. */
-    async writeTestFile(run, base) {
-        const wav = await this.testWav();
-        const dir = fs.mkdtempSync(path.join(base || this.tmp, 'active-sound-'));
-        fs.chmodSync(dir, 0o711);
-        const file = path.join(dir, 'engine-test.wav');
-        fs.writeFileSync(file, wav); fs.chmodSync(file, 0o644);
+    /** Finite test file in a world-readable temp folder (the media engine runs as another user). */
+    async writeTestFile(run, name, data) {
+        const dir = fs.mkdtempSync(path.join(this.tmp, 'active-sound-'));
+        fs.chmodSync(dir, 0o755);
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, data); fs.chmodSync(file, 0o644);
         run.dir = dir; run.file = file;
         return file;
     }
@@ -261,7 +292,7 @@ class OverlayOutput {
         if (run.server) { try { run.server.close(); } catch (_) { /* closed */ } run.server = null; }
         if (run.dir) {
             try { fs.unlinkSync(path.join(run.dir, 'engine.wav')); } catch (_) { /* gone */ }
-            try { fs.unlinkSync(path.join(run.dir, 'engine-test.wav')); } catch (_) { /* gone */ }
+            if (run.file) { try { fs.unlinkSync(run.file); } catch (_) { /* gone */ } run.file = null; }
             try { fs.rmdirSync(run.dir); } catch (_) { /* gone */ }
             run.dir = null;
         }
@@ -297,9 +328,14 @@ class OverlayOutput {
     fail(run, msg) {
         if (this.run !== run) return;
         this.log.warn('[Active Sound] overlay: ' + msg);
-        this.stop().then(() => this.state('error', msg));
+        this.stop(['error', msg]);
     }
-    async stop() {
+    stop(final) {
+        if (!this.run) return this._stopping || Promise.resolve();
+        const p = this._stopping = this.release(final).then(() => { if (this._stopping === p) this._stopping = null; });
+        return p;
+    }
+    async release(final) {
         const run = this.run;
         if (!run) return;
         this.run = null;
@@ -314,7 +350,7 @@ class OverlayOutput {
                 }
             }
         } catch (e) { this.log.warn('[Active Sound] overlay release: ' + (e.message || e)); }
-        this.state('off', '');
+        this.state.apply(this, final || ['off', '']);
     }
 }
 

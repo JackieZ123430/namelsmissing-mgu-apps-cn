@@ -94,8 +94,9 @@ mgu.run({
         } });
         player.setCharacter(cfg.character);
         huBackend = player.backend();
-        const overlay = ctx.signals ? new OverlayOutput(ctx.signals, (n) => player.synth.renderS16(n), { log, dataDir: ctx.dataDir,
-            testWav: () => renderDrive(profile(), { seconds: 6, rate: 48000, tune: tuneOf(), character: cfg.character }),
+        const overlay = ctx.signals ? new OverlayOutput(ctx.signals, (n) => player.synth.renderS16(n), { log, 
+            // loud and detailed on purpose: the test must be audible over CarPlay music
+            testWav: (rate) => renderDrive(E.get('diesel6'), { seconds: 6, rate, character: 'detailed', volume: 1 }),
             report: (r) => { try { fs.writeFileSync(path.join(ctx.dataDir, 'active-sound-overlay-report.json'), JSON.stringify(r, null, 1)); } catch (e) { log.warn('overlay report: ' + e.message); } },
             onState: (s) => {
             if (s.status === 'error') {
