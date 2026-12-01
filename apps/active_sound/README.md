@@ -1,4 +1,4 @@
-# Active Sound 0.5.2 — MGU / iDrive 7
+# Active Sound 0.5.3 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,10 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.5.3: Formattest auf dem Overlay-Player (Test)
+
+Fahrzeugtest mit 0.5.2 (G21): Die Named Pipe meldet `ITEM_UNPLAYABLE`. Die WAV-Datei (48 kHz) in `/tmp` ist für die Media-Engine lesbar (Benutzer `ent_meng`, gleicher Mount-Namespace). Sie und die Datei-URI werden per `playFile` angenommen, die Abspielzeit bleibt aber bei 0. Der App-Datenordner ist für die Media-Engine nicht lesbar. 0.5.3 spielt nacheinander laute, sechs Sekunden lange Testclips ab: WAV mit 48 kHz und 44,1 kHz (gerendert) sowie MP3 und AAC (`overlay_clips.js`, mit ffmpeg erzeugt). Läuft die Uhr nach einer Sekunde nicht, drückt die App einmal PLAY. `playerState` (auch als Ereignis) und `playerCapabilities` werden im Bericht festgehalten. Ein Neustart wartet, bis die vorige Overlay-Verbindung getrennt ist.
 
 ## 0.5.2: Wiedergabenachweis und lokale Eingänge (Test)
 
