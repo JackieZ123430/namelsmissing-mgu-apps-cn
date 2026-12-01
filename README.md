@@ -98,7 +98,6 @@ Use lighting effects only while safely parked in P on private ground, with nobod
 
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
-| [**Remote Start Diagnostics**](apps/remote_start_diagnostics/README.md) | **0.2.1** | Experimental / read-only | Checks remote engine start (RES) support: climate and engine signals plus a read-only BDC/DDE/IHKA check (identity, RES menu, DDE RES history, RES fault codes) with a verdict; exports local diagnostic JSON. No engine start/stop commands or coding. |
 | [**Phone Terminal**](apps/mgu_phone_terminal/README.md) | **0.1.7** | Advanced / privileged | Temporary phone-browser terminal with QR pairing, commands, output and file downloads. Uses root privileges; verify local reachability and access controls on your MGU before relying on it. |
 
 ### Background components installed with apps
